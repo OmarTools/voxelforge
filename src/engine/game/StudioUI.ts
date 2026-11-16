@@ -100,6 +100,7 @@ export class StudioUI {
 
   private modelInput: HTMLInputElement;
   private projectFileInput: HTMLInputElement;
+  private zenPill: HTMLButtonElement;
 
   private grid: THREE.GridHelper;
   private selectionBox: THREE.Box3Helper;
@@ -114,6 +115,7 @@ export class StudioUI {
   private tool: StudioTool = 'select';
   private paintMode: 'place' | 'replace' = 'place';
   private gridVisible = true;
+  private zenMode = false;
   private projectName = 'Untitled Project';
   private savedDayCycle = true;
 
@@ -181,6 +183,7 @@ export class StudioUI {
           <button class="btn ghost small" data-action="import-project" title="Open a .voxelforge.json project">Import</button>
           <button class="btn ghost small" data-action="scripts" title="Open the visual + text script editor">Scripts</button>
           <button class="btn ghost small" data-action="publish" title="Build a standalone package or connect AI control">Publish</button>
+          <button class="btn ghost small" data-action="zen" title="Hide the panels for a clean view (H)">Zen</button>
           <button class="btn primary small" data-action="play" title="Return to play mode">▶ Play</button>
           <button class="btn ghost small" data-action="exit" title="Close the studio and open the pause menu">Exit</button>
         </div>
@@ -217,6 +220,7 @@ export class StudioUI {
         <span><b data-count-edits>0</b> edits</span>
         <span data-status-time>—</span>
       </div>
+      <button class="zen-pill hidden" data-zen-pill type="button">Show studio dock <kbd>H</kbd></button>
     `;
     root.appendChild(this.el);
 
@@ -236,6 +240,7 @@ export class StudioUI {
     this.statusTarget = this.must('[data-status-target]');
     this.statusTime = this.must('[data-status-time]');
     this.statusMode = this.must('[data-status-mode]');
+    this.zenPill = this.must<HTMLButtonElement>('[data-zen-pill]');
 
     this.modelInput = this.createFileInput('.bbmodel,application/json');
     this.projectFileInput = this.createFileInput('.json,application/json');
@@ -262,6 +267,13 @@ export class StudioUI {
 
   // ------------------------------------------------------------------ open/close
 
+  /** Hide every panel, leaving only the world and a small "show dock" pill. */
+  private setZen(on: boolean): void {
+    this.zenMode = on;
+    this.el.classList.toggle('zen', on);
+    this.zenPill.classList.toggle('hidden', !on);
+  }
+
   open(): void {
     if (this.openState) return;
     this.openState = true;
@@ -287,6 +299,7 @@ export class StudioUI {
     if (!this.openState) return;
     this.openState = false;
     this.el.classList.add('hidden');
+    this.setZen(false);
     this.painting = false;
     this.drag = null;
     this.hover = null;
@@ -460,9 +473,12 @@ export class StudioUI {
       } else if (action === 'publish') {
         this.game.closeStudio();
         this.game.openPublish();
-      } else if (action === 'play') this.play();
+      } else if (action === 'zen') this.setZen(!this.zenMode);
+      else if (action === 'play') this.play();
       else if (action === 'exit') this.exit();
     });
+
+    this.zenPill.addEventListener('click', () => this.setZen(false));
 
     this.leftTabs.addEventListener('click', (event) => {
       const button = (event.target as HTMLElement).closest<HTMLElement>('[data-left-tab]');
@@ -685,6 +701,11 @@ export class StudioUI {
     if (event.code === 'KeyF') {
       event.preventDefault();
       this.focusSelection();
+      return;
+    }
+    if (event.code === 'KeyH') {
+      event.preventDefault();
+      this.setZen(!this.zenMode);
       return;
     }
     const digitTools: Record<string, StudioTool> = {

@@ -1,6 +1,14 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Game feel** (`engine/game/Player.ts`, `engine/game/Game.ts`): coyote time (110 ms)
+  and a 130 ms jump buffer make platforming forgiving; jumps, landings and damage drive
+  a squash/stretch spring on the avatar; landed hits briefly slow the simulation
+  (hitstop) for impact weight; camera shake now uses a trauma² curve so small hits stay
+  calm and heavy ones kick.
+- **Studio zen mode** (`engine/game/StudioUI.ts`, `style.css`): press `H` or the new
+  **Zen** button to hide the studio dock, panels and tool strip for a clean view of the
+  world; the "Show studio dock" pill (or `H` again) brings them back.
 - **Real lighting engine** (`src/engine/world/Lighting.ts`). Sky light and block light
   flood-fill across chunk borders and update incrementally when blocks are placed or
   broken. Blocks' `light` values (torch, lantern, glowstone, lava, crystal, towers…) were

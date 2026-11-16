@@ -1,0 +1,129 @@
+# VoxelForge — implementation plan
+
+Working list of the next slices. Each slice is additive: `npm run build`, the offline
+single-player build and `voxelforge-classic` stay untouched, and each one is committed
+separately once it type-checks and passes `npm test`.
+
+Status: `[ ]` todo · `[~]` in progress · `[x]` done
+
+---
+
+## 1. Game feel + zen mode
+Small, safe, and it improves every template at once.
+
+- [x] **Coyote time** (~110 ms): a jump still fires just after walking off a ledge.
+- [x] **Jump buffer** (~130 ms): a jump pressed just before landing fires on touchdown.
+- [x] **Squash & stretch**: the player rig compresses on landing, stretches on take-off
+      and on bounce pads, then eases back to rest.
+- [x] **Hitstop**: a few frames of frozen simulation on melee impact and heavy damage,
+      scaled by the hit, capped so it never feels stuck.
+- [x] **Trauma-curve camera shake**: replace the linear `shake` decay with a trauma value
+      whose screen offset uses `trauma²`, so small hits barely move and big ones kick.
+- [x] **Zen mode (H)**: hide the studio dock and all panels, leave a small
+      "Show studio dock" pill; remember the state while in the studio only.
+
+Notes: hitstop scales the simulation to 8% rather than freezing it, so buffered jumps
+and cooldowns keep working; it lasts 55 ms on a hit and 110 ms on a kill, capped at
+140 ms. Squash is a damped spring (±0.34) driven from landings, jumps and damage, and
+`Player.resetFeel()` clears trauma/coyote/buffer/squash on spawn and revive.
+
+Acceptance: movement feels forgiving on the Parkour Spire and platformer templates;
+no change to walk speed, jump height or gravity values; H toggles the dock in the studio
+and does nothing during play.
+
+## 2. Block pads + block flags
+Level-design vocabulary for platformer and arena templates.
+
+- [ ] Extend `BlockDef` with optional traits: `bounce`, `speedMultiplier`,
+      `damagePerSecond`, `checkpoint`, and expose them from the block registry.
+- [ ] **Bounce pad** block (slime/launch pad): landing launches the player, plays a sound,
+      spawns dust, and triggers the squash/stretch from slice 1.
+- [ ] **Speed surface** block (turbo strip) and real friction on ice/mud:
+      `speedMultiplier` applies to ground movement and acceleration.
+- [ ] **Checkpoint pad** block: standing on it sets the respawn point once, with a toast,
+      sound and particle pulse.
+- [ ] **Hazard** block (spikes): damage over time with an invulnerability window, distinct
+      from lava.
+- [ ] **Trait badges** in the studio block palette (Bounce / Boost / Save / Hazard / Light)
+      so the new blocks are discoverable.
+- [ ] At least one parkour template updated to use real pads instead of radius triggers.
+
+Acceptance: a test level can be built only from pads and hazards and completed; existing
+templates and saves are unchanged; block ids stay stable.
+
+## 3. Behavior presets + mounts
+Four new enemy archetypes and a generic rideable vehicle.
+
+- [ ] `turret`: stationary, auto-aims at the player in range, fires on a cooldown, can be
+      destroyed; no pathing.
+- [ ] `hopper`: hops toward the player in arcs with contact damage, telegraphs each hop.
+- [ ] `boss`: chase → leap → ranged bolt cycle with a visible wind-up between phases.
+- [ ] `vehicle_mount`: press R nearby to mount, R again to dismount; ground vehicles follow
+      player input, air vehicles gain Space/Shift vertical flight; the camera lifts and the
+      HUD shows a "Riding: …" banner.
+- [ ] Behavior presets surfaced in the studio entity inspector with readable labels
+      (Turret, Hopper, Boss, Mount) instead of raw keys.
+- [ ] One template (airship or siege) uses a mount end-to-end.
+
+Acceptance: all four behaviors are authorable from the studio, survive save/load, and do
+not change the default behavior of existing entities.
+
+## 4. Model workbench
+The only headline feature the external project has that we do not: editing models in the
+browser instead of importing finished `.bbmodel` files.
+
+- [ ] `exportBBModel` serializer + `createBlankModel` seed (round-trip a model through
+      load → edit → save without losing bones, UVs or clips).
+- [ ] **Model tab** in the studio: model library (built-ins, imports, blanks) and an
+      isolated turntable preview with orbit controls.
+- [ ] **Outliner**: bone → cube tree with dimensions and selection.
+- [ ] **Cube inspector**: from/to, rotation, origin, visibility, add / duplicate / delete,
+      with the preview rebuilding live.
+- [ ] **Animation clips**: list clips, play/pause, scrub; "add clip" starts from the rig's
+      first bone with a simple keyframe pair.
+- [ ] **Pixel texture painter**: paint on the model's texture at 1:1 pixels, repaint the
+      mesh live, debounce the rebuild, and keep the source as a data URL.
+- [ ] Save into the project's custom models so the model can be placed as a prop and
+      exported like any import.
+
+Acceptance: create a blank rig, add a cube, paint it, add a clip, place it in the world,
+save and reload the project, and export a `.bbmodel` that opens in Blockbench.
+
+## 5. Multiplayer Phase 2 remainder
+From `docs/multiplayer.md` — the open checkboxes.
+
+- [ ] **Guest / member / op account model**: guests are anonymous sessions; members are
+      named with a durable identity (token in local storage) and can be allowlisted;
+      ops are members with moderation rights. Keep the password/allowlist gates working.
+- [ ] **Durable allowlist UI** for ops (add/remove members without editing env vars).
+- [ ] **SQLite world file + 48 h retention**: replace the atomic JSON file with SQLite
+      (WAL), keep rolling backups, prune world snapshots older than 48 h, and migrate an
+      existing `open.json` on first boot.
+- [ ] **Join queue and capacity handling**: when the shard is full, put joins in a FIFO
+      queue with a position in the lobby, admit as slots free up, and expire stale queue
+      entries.
+- [ ] **Public server-list JSON endpoint** (optional): `/servers.json` with name, mode,
+      players/capacity, version and whether a password is required — no secrets.
+
+Acceptance: server tests cover accounts, retention and queueing; a full shard queues
+instead of erroring; a restart keeps the world and members; the JSON endpoint leaks
+nothing sensitive.
+
+---
+
+## Order
+
+1. Game feel + zen mode
+2. Block pads + flags
+3. Behavior presets + mounts
+4. Model workbench
+5. Multiplayer Phase 2 remainder
+
+## Verification per slice
+
+- `npx tsc --noEmit` (or the project's type-check script)
+- `npm run build`
+- `npm test`
+- Manual browser pass on the dev server (`http://127.0.0.1:5177/`), including one
+  template that uses the new feature and one that does not.
+- Commit only after all of the above.

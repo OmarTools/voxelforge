@@ -330,6 +330,8 @@ export class Game {
   private miningProgress = 0;
   private attackCooldown = 0;
   private useCooldown = 0;
+  /** Frames of slowed simulation after a landed hit, for impact weight. */
+  private hitstop = 0;
   private banking = false;
   private menuTime = 0;
   private pendingStroke: { label: string; changes: BlockChange[] } | null = null;
@@ -708,6 +710,7 @@ export class Game {
     this.victoryTimer = 0;
     this.autosaveTimer = 0;
     this.mobTimer = 24;
+    this.hitstop = 0;
     this.checkpointFx = 0;
     this.miningTarget = null;
     this.miningProgress = 0;
@@ -787,6 +790,7 @@ export class Game {
     this.player.hooks = {
       onDamage: (amount, source) => {
         this.hud.flashDamage();
+        this.addHitstop(Math.min(0.09, 0.03 + amount * 0.006));
         this.scripts?.emit('damage', { amount, source });
       },
       onDeath: (source) => this.handleDeath(source),
@@ -1232,6 +1236,12 @@ export class Game {
     const player = this.player;
     const input = this.input;
 
+    // Hitstop: crawl the simulation for a few frames after a landed hit. Input,
+    // cooldowns and rendering keep running at full speed so nothing feels stuck.
+    const simScale = this.hitstop > 0 ? 0.08 : 1;
+    if (this.hitstop > 0) this.hitstop = Math.max(0, this.hitstop - dt);
+    const simDt = dt * simScale;
+
     this.stats.playTime += dt;
     this.playTime = this.stats.playTime;
 
@@ -1261,11 +1271,11 @@ export class Game {
     }
 
     const before = player.position.clone();
-    player.update(dt, input, { paused: this.race?.controlsLocked ?? false });
+    player.update(simDt, input, { paused: this.race?.controlsLocked ?? false });
     this.stats.distance += before.distanceTo(player.position);
 
     if (this.race) {
-      this.race.update(dt);
+      this.race.update(simDt);
       if (this.raceFinishTimer > 0) {
         this.raceFinishTimer = Math.max(0, this.raceFinishTimer - dt);
         if (this.raceFinishTimer === 0 && !this.ended) {
@@ -1275,7 +1285,7 @@ export class Game {
       }
     }
 
-    this.sim?.update(dt);
+    this.sim?.update(simDt);
 
     const previousTime = this.sky.time;
     this.sky.advance(dt);
@@ -1287,10 +1297,10 @@ export class Game {
     this.sky.update(dt, this.camera.position);
     this.world.update(player.position.x, player.position.z, dt);
 
-    this.entities.update(dt);
-    this.ambient.update(dt);
-    this.particles.update(dt);
-    this.worldFx?.update(dt);
+    this.entities.update(simDt);
+    this.ambient.update(simDt);
+    this.particles.update(simDt);
+    this.worldFx?.update(simDt);
 
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     this.useCooldown = Math.max(0, this.useCooldown - dt);
@@ -1487,6 +1497,11 @@ export class Game {
     }
   }
 
+  /** Slow the simulation briefly so a landed hit has weight. */
+  private addHitstop(seconds: number): void {
+    this.hitstop = Math.min(0.14, Math.max(this.hitstop, seconds));
+  }
+
   private attackEntity(entity: GameEntity): void {
     if (this.attackCooldown > 0 || !entity.alive) return;
     this.attackCooldown = 0.4;
@@ -1496,6 +1511,7 @@ export class Game {
     this.player.playAction('attack');
     this.stats.damageDealt += damage;
     const died = entity.hurt(damage, this.player, 1);
+    this.addHitstop(died ? 0.11 : 0.055);
     this.audio.play('hit');
     this.hud.setCrosshairActive(true);
     window.setTimeout(() => this.hud.setCrosshairActive(false), 130);

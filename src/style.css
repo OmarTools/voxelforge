@@ -888,6 +888,27 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .studio-panel { min-height: 0; display: flex; flex-direction: column; background: rgba(11, 18, 24, 0.94); backdrop-filter: blur(14px); position: relative; z-index: 2; }
 .left-panel { border-right: 1px solid #263947; }
 .right-panel { border-left: 1px solid #263947; }
+
+/* Zen mode: hide the dock, keep the world and a small restore pill. */
+.studio.zen .studio-topbar,
+.studio.zen .studio-panel,
+.studio.zen .tool-strip,
+.studio.zen .studio-hint,
+.studio.zen .studio-bottom { display: none; }
+.studio.zen .studio-body { grid-template-columns: 1fr; }
+.zen-pill {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  z-index: 40; display: flex; align-items: center; gap: 7px;
+  padding: 7px 13px; border: 1px solid #3c5a46; background: rgba(14, 22, 18, 0.94);
+  color: #cfe6c8; font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em;
+  text-transform: uppercase; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+  backdrop-filter: blur(8px);
+}
+.zen-pill:hover { border-color: #6f9a5f; color: #eaf7e4; }
+.zen-pill kbd {
+  font-family: var(--mono); font-size: 8px; padding: 1px 4px; border: 1px solid #43604b;
+  background: #1b2a20; color: #9dc694;
+}
 .panel-tabs { display: flex; border-bottom: 1px solid #223441; flex: 0 0 auto; background: rgba(7,12,16,0.35); }
 .panel-tab { flex: 1; border: none; background: transparent; border-bottom: 2px solid transparent; color: #6d8391; padding: 9px 3px 7px; font-family: var(--mono); font-size: 8px; letter-spacing: 0.05em; text-transform: uppercase; }
 .panel-tab:hover { color: #b7cad3; background: rgba(255,255,255,0.02); }

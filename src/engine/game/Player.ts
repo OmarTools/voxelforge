@@ -21,6 +21,10 @@ const CROUCH_HEIGHT = 1.52;
 const EPS = 0.001;
 const GRAVITY = 26;
 const JUMP_SPEED = 8.6;
+/** Grace window after walking off a ledge in which a jump still counts. */
+const COYOTE_TIME = 0.11;
+/** Grace window before landing in which a jump press is remembered. */
+const JUMP_BUFFER = 0.13;
 
 /** Base first-person pose for each held-item family. */
 const HELD_POSES: Record<string, { x: number; y: number; z: number; rx: number; ry: number; rz: number }> = {
@@ -130,7 +134,15 @@ export class Player implements PlayerHandle {
   private starveTimer = 0;
   private drownTimer = 0;
   private lavaTimer = 0;
-  private shake = 0;
+  /** 0..1 camera shake energy; screen offset uses trauma squared. */
+  private trauma = 0;
+  /** Seconds of remaining ledge grace. */
+  private coyote = 0;
+  /** Seconds of remaining buffered jump press. */
+  private jumpBuffer = 0;
+  /** Squash/stretch spring state: positive stretches, negative compresses. */
+  private squash = 0;
+  private squashVel = 0;
   baseFov = 75;
   private alive = true;
   private minedRecently = false;
@@ -203,6 +215,7 @@ export class Player implements PlayerHandle {
     this.fallDistance = 0;
     this.lastY = this.position.y;
     this.hurtTimer = 0;
+    this.resetFeel();
     this.regroupModel();
     this.updateCameraTransform(0);
   }
@@ -212,6 +225,17 @@ export class Player implements PlayerHandle {
     this.velocity.set(0, 0, 0);
     this.fallDistance = 0;
     this.lastY = position.y;
+    this.coyote = 0;
+    this.jumpBuffer = 0;
+  }
+
+  private resetFeel(): void {
+    this.trauma = 0;
+    this.coyote = 0;
+    this.jumpBuffer = 0;
+    this.squash = 0;
+    this.squashVel = 0;
+    if (this.modelRoot) this.modelRoot.scale.set(1, 1, 1);
   }
 
   look(dx: number, dy: number, sensitivity = 0.0022): void {
@@ -302,7 +326,17 @@ export class Player implements PlayerHandle {
   swing(power = 1): void {
     if (this.swingTime > 0) return;
     this.swingTime = this.swingDuration;
-    this.shake = Math.max(this.shake, power * 0.01);
+    this.addTrauma(power * 0.05);
+  }
+
+  /** Add camera-shake energy. Accepts 0..1; the offset curve is quadratic. */
+  addTrauma(amount: number): void {
+    this.trauma = Math.max(0, Math.min(1, this.trauma + amount));
+  }
+
+  /** Impulse the squash/stretch spring. Positive stretches, negative compresses. */
+  addSquash(amount: number): void {
+    this.squash = clamp(this.squash + amount, -0.34, 0.42);
   }
 
   /** Pop the muzzle flash on the current held gun/staff for a couple frames. */
@@ -362,7 +396,8 @@ export class Player implements PlayerHandle {
     dmg = Math.max(0.5, Math.round(dmg * 10) / 10);
     this.health = Math.max(0, this.health - dmg);
     this.hurtTimer = 0.45;
-    this.shake = Math.max(this.shake, Math.min(0.16, 0.045 + dmg * 0.006));
+    this.addTrauma(Math.min(0.8, 0.26 + dmg * 0.035));
+    this.addSquash(-Math.min(0.14, 0.03 + dmg * 0.01));
     this.inventory.damageArmor(1);
     this.audio.play('hurt', 1);
     this.hooks.onDamage?.(dmg, source);
@@ -387,6 +422,7 @@ export class Player implements PlayerHandle {
     this.velocity.set(0, 0, 0);
     this.hurtTimer = 0;
     this.fallDistance = 0;
+    this.resetFeel();
   }
 
   setViewmodelEnabled(enabled: boolean): void {
@@ -538,16 +574,26 @@ export class Player implements PlayerHandle {
     }
     this.sprinting = wantSprint && !this.crouching && this.hunger > 3;
 
-    if (!opts.paused && input.consume('Space')) {
-      if (this.flying) {
-        this.velocity.y = 7;
-      } else if (this.onGround) {
-        this.velocity.y = JUMP_SPEED;
-        this.onGround = false;
-        this.audio.play('jump');
-      } else if (this.inWater) {
-        this.velocity.y = 4.4;
-      }
+    // Ledge grace: refresh while grounded, then let it run out in the air.
+    if (this.onGround) this.coyote = COYOTE_TIME;
+    else this.coyote = Math.max(0, this.coyote - dt);
+
+    const jumpPressed = !opts.paused && input.consume('Space');
+    if (jumpPressed) this.jumpBuffer = JUMP_BUFFER;
+    else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+
+    if (jumpPressed && this.flying) {
+      this.velocity.y = 7;
+    } else if (jumpPressed && this.inWater && !this.flying) {
+      this.velocity.y = 4.4;
+    } else if (this.jumpBuffer > 0 && this.coyote > 0 && !this.flying && !this.inWater) {
+      this.velocity.y = JUMP_SPEED;
+      this.onGround = false;
+      this.coyote = 0;
+      this.jumpBuffer = 0;
+      this.addTrauma(0.06);
+      this.addSquash(0.2);
+      this.audio.play('jump');
     }
 
     const wasFlying = this.flying;
@@ -627,10 +673,12 @@ export class Player implements PlayerHandle {
     }
     if (this.onGround && !wasGrounded && !this.inWater && impactVelocity < -3.4) {
       const floor = this.world.getBlock(this.position.x, this.position.y - 0.15, this.position.z);
-      this.hooks.onLand?.(Math.abs(impactVelocity), floor ? blockById(floor).key : '');
+      const landing = Math.abs(impactVelocity);
+      this.hooks.onLand?.(landing, floor ? blockById(floor).key : '');
+      this.addSquash(-Math.min(0.24, 0.06 + landing * 0.014));
       if (impactVelocity < -6) {
         this.audio.play('land');
-        this.shake = Math.max(this.shake, 0.04);
+        this.addTrauma(Math.min(0.36, 0.1 + landing * 0.018));
       }
     }
 
@@ -758,7 +806,17 @@ export class Player implements PlayerHandle {
       this.regenTimer = 0;
     }
     if (this.hurtTimer > 0) this.hurtTimer -= dt;
-    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 0.4);
+    if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - dt * 1.7);
+    if (this.squash !== 0 || this.squashVel !== 0) {
+      // Critically-ish damped spring back to the rest pose.
+      this.squashVel += -this.squash * 260 * dt;
+      this.squashVel *= Math.exp(-16 * dt);
+      this.squash += this.squashVel * dt;
+      if (Math.abs(this.squash) < 0.0015 && Math.abs(this.squashVel) < 0.01) {
+        this.squash = 0;
+        this.squashVel = 0;
+      }
+    }
     if (this.hungerTimer > 0) this.hungerTimer -= dt;
   }
 
@@ -785,6 +843,9 @@ export class Player implements PlayerHandle {
   private updateModel(dt: number): void {
     this.modelRoot.position.copy(this.position);
     this.modelRoot.rotation.y = this.yaw + Math.PI;
+    const sy = 1 + this.squash;
+    const sxz = 1 - this.squash * 0.55;
+    this.modelRoot.scale.set(sxz, sy, sxz);
     this.modelRoot.visible = this.thirdPerson && !this.vehicleMode && this.alive;
     this.vehicleRoot.visible = this.vehicleMode;
     if (!this.thirdPerson || this.vehicleMode) return;
@@ -920,12 +981,13 @@ export class Player implements PlayerHandle {
       targetPos = origin.clone().addScaledVector(back, dist);
       if (mode === 'third' || this.vehicleMode) targetPos.y += 0.15;
     }
-    if (this.shake > 0) {
-      const s = this.shake;
+    if (this.trauma > 0.001) {
+      // Quadratic falloff: small hits barely register, heavy ones kick.
+      const s = this.trauma * this.trauma * 0.34;
       targetPos.x += (Math.random() - 0.5) * s;
       targetPos.y += (Math.random() - 0.5) * s;
       targetPos.z += (Math.random() - 0.5) * s;
-      roll += (Math.random() - 0.5) * s * 0.5;
+      roll += (Math.random() - 0.5) * s * 0.6;
     }
     this.camera.position.copy(targetPos);
     this.camera.rotation.set(camPitch, camYaw, roll, 'YXZ');
