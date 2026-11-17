@@ -327,7 +327,7 @@ export const TEMPLATES: GameTemplate[] = [
     timeOfDay: 12,
     music: 'day',
     platform: { radius: 10, surface: 'quartz_block', border: 'stone_bricks', clearHeight: 38 },
-    prefabs: [{ prefab: 'parkour_tower', x: 0, z: 0 }],
+    prefabs: [{ prefab: 'parkour_tower', x: 0, z: 0 }, { prefab: 'pad_gauntlet', x: -6, z: -1 }],
     spawn: [0, 7],
     spawnYaw: Math.PI,
     spawns: [],
@@ -338,12 +338,9 @@ export const TEMPLATES: GameTemplate[] = [
     ],
     quests: [],
     waves: [],
-    checkpoints: [
-      { offset: [0, 1, 0], radius: 3, label: 'Spire Base' },
-      { offset: [3, 8, 0], radius: 3, label: 'Lower Ring' },
-      { offset: [-3, 18, 0], radius: 3.5, label: 'Upper Ring' },
-      { offset: [0, 30, 2], radius: 3, label: 'Crown Approach' },
-    ],
+    // Respawn points come from the checkpoint pads built into the tower and the
+    // pad gauntlet, not from invisible radius triggers.
+    checkpoints: [],
     startingItems: [],
     hotbar: [],
     rules: {

@@ -29,6 +29,18 @@ export interface BlockDef {
   description: string;
   /** Excluded from normal survival drops and not placeable from the inventory. */
   unlisted?: boolean;
+
+  /* ---------------------------------------------------------- gameplay traits */
+  /** Upward launch speed in blocks/second when the player lands on this block. */
+  bounce?: number;
+  /** Ground movement multiplier while standing on this block (1 = normal). */
+  speedMultiplier?: number;
+  /** Surface grip: 1 = normal, lower values slide. Defaults to 1. */
+  friction?: number;
+  /** Contact damage per second while standing on this block. */
+  damagePerSecond?: number;
+  /** Standing on this block saves the player's respawn point. */
+  checkpoint?: boolean;
 }
 
 interface BlockFaceTiles {
@@ -132,7 +144,7 @@ cube('spruce_log', 'Spruce Log', 'natural', 'spruce_log_side', { top: 'spruce_lo
 cube('spruce_planks', 'Spruce Planks', 'building', 'spruce_planks', { color: '#86613d', hardness: 0.9, sound: 'wood', description: 'Rich, dark wooden planks.' });
 cube('spruce_leaves', 'Spruce Leaves', 'natural', 'spruce_leaves', { color: '#3f6d3c', hardness: 0.25, sound: 'plant', description: 'Deep green evergreen needles.' });
 cube('snow_block', 'Snow Block', 'natural', 'snow', { color: '#eef4f4', hardness: 0.35, sound: 'cloth', description: 'Packed, powdery snow.' });
-cube('ice', 'Ice', 'natural', 'ice', { color: '#a9d7e8', hardness: 0.5, sound: 'glass', opaque: false, description: 'Slippery frozen water.' });
+cube('ice', 'Ice', 'natural', 'ice', { color: '#a9d7e8', hardness: 0.5, sound: 'glass', opaque: false, speedMultiplier: 1.12, friction: 0.16, description: 'Slippery frozen water. You will slide.' });
 cube('coal_ore', 'Coal Ore', 'natural', 'coal_ore', { color: '#5f5f5f', hardness: 1.9, sound: 'stone', description: 'Stone studded with black coal.' });
 cube('iron_ore', 'Iron Ore', 'natural', 'iron_ore', { color: '#7e7a70', hardness: 2.1, sound: 'stone', description: 'Rock veined with iron.' });
 cube('gold_ore', 'Gold Ore', 'natural', 'gold_ore', { color: '#85806c', hardness: 2.3, sound: 'stone', description: 'Rock glittering with gold.' });
@@ -174,6 +186,25 @@ cube('bookshelf', 'Bookshelf', 'decoration', 'bookshelf', { top: 'oak_planks', b
 cube('crafting_table', 'Crafting Table', 'decoration', 'crafting_table_side', { top: 'crafting_table_top', bottom: 'oak_planks', color: '#a9794b', hardness: 1.1, sound: 'wood', description: 'A workbench for crafting every recipe.' });
 cube('furnace', 'Furnace', 'decoration', 'furnace_side', { top: 'furnace_top', bottom: 'furnace_top', south: 'furnace_front', color: '#7b7d7d', hardness: 1.9, sound: 'stone', description: 'A stone furnace for smelting ore and cooking food.' });
 cube('tnt', 'TNT', 'special', 'tnt_side', { top: 'tnt_top', bottom: 'tnt_bottom', color: '#c7483f', hardness: 0.3, sound: 'cloth', description: 'Unstable explosive. Handle with care.' });
+cube('bounce_pad', 'Bounce Pad', 'special', 'bounce_pad_side', {
+  top: 'bounce_pad_top', color: '#6ecb52', hardness: 0.35, sound: 'cloth', bounce: 12.5,
+  description: 'A springy slime pad. Land on it to launch skyward.',
+});
+cube('speed_pad', 'Turbo Strip', 'special', 'speed_pad_side', {
+  top: 'speed_pad_top', color: '#3fb7c9', hardness: 0.7, sound: 'metal',
+  speedMultiplier: 1.85, friction: 1.3,
+  description: 'A powered belt that boosts your run while you stay on it.',
+});
+cube('checkpoint_pad', 'Checkpoint Pad', 'special', 'checkpoint_pad_side', {
+  top: 'checkpoint_pad_top', color: '#4cc7f0', hardness: 0.6, sound: 'glass', light: 6,
+  checkpoint: true,
+  description: 'Stand on it to save your respawn point.',
+});
+cube('spike_block', 'Spikes', 'special', 'spikes_side', {
+  top: 'spikes_top', color: '#6b7076', hardness: 1.2, sound: 'metal',
+  damagePerSecond: 4,
+  description: 'Cruel iron spikes. Standing on them hurts.',
+});
 cube('pumpkin', 'Pumpkin', 'decoration', 'pumpkin_side', { top: 'pumpkin_top', color: '#d98a33', hardness: 0.7, sound: 'wood', description: 'A carved pumpkin with a toothy grin.' });
 cube('melon', 'Melon', 'decoration', 'melon_side', { top: 'melon_top', color: '#76a83e', hardness: 0.65, sound: 'grass', description: 'A heavy, striped melon.' });
 cube('cactus', 'Cactus', 'natural', 'cactus_side', { top: 'cactus_top', bottom: 'cactus_top', color: '#4e8a3c', hardness: 0.5, sound: 'plant', description: 'A prickly desert cactus.' });
@@ -448,6 +479,39 @@ export function isTransparentId(id: number): boolean {
 /** Light (0..15) emitted by a block id. */
 export function emissionOf(id: number): number {
   return id >= 0 && id < TABLE_SIZE ? EMIT_TABLE[id] : 0;
+}
+
+/** One discoverable gameplay trait of a block, for palette badges and inspector chips. */
+export interface BlockTrait {
+  key: 'bounce' | 'boost' | 'save' | 'hazard' | 'light';
+  glyph: string;
+  label: string;
+  color: string;
+}
+
+/** Describe every gameplay trait a block carries. Empty for plain building blocks. */
+export function blockTraits(def: BlockDef): BlockTrait[] {
+  const traits: BlockTrait[] = [];
+  if (def.bounce && def.bounce > 0) {
+    traits.push({ key: 'bounce', glyph: '↑', label: `Bounce ${def.bounce.toFixed(1)}`, color: '#8ce05f' });
+  }
+  if (def.speedMultiplier && def.speedMultiplier !== 1) {
+    const pct = Math.round((def.speedMultiplier - 1) * 100);
+    traits.push({
+      key: 'boost',
+      glyph: pct >= 0 ? '»' : '«',
+      label: `${pct >= 0 ? 'Boost' : 'Drag'} ${pct > 0 ? '+' : ''}${pct}%`,
+      color: pct >= 0 ? '#5ce1ff' : '#c9a24a',
+    });
+  }
+  if (def.checkpoint) traits.push({ key: 'save', glyph: '✓', label: 'Checkpoint', color: '#7fe5ff' });
+  if (def.damagePerSecond && def.damagePerSecond > 0) {
+    traits.push({ key: 'hazard', glyph: '!', label: `Hazard ${def.damagePerSecond}/s`, color: '#ff7c5c' });
+  }
+  if (def.light && def.light > 0) {
+    traits.push({ key: 'light', glyph: '☀', label: `Light ${def.light}`, color: '#ffd166' });
+  }
+  return traits;
 }
 
 export const BLOCK_CATEGORIES: Array<{ id: string; label: string; icon: string }> = [

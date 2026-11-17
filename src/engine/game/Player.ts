@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { VoxelWorld } from '../world/VoxelWorld';
 import type { TextureAtlas } from '../render/TextureAtlas';
 import { tileForFace, type FaceName } from '../render/TextureAtlas';
-import { block, blockById, isLiquidId, isSolidId } from '../world/Blocks';
+import { block, blockById, isLiquidId, isSolidId, type BlockDef } from '../world/Blocks';
 import type { AudioSystem } from '../core/Audio';
 import type { Input } from '../core/Input';
 import type { Inventory } from './Inventory';
@@ -51,6 +51,10 @@ export interface PlayerHooks {
   onStep?: (blockKey: string) => void;
   /** Called when the player touches down after a fall, with the impact speed. */
   onLand?: (impact: number, blockKey: string) => void;
+  /** Called when the player launches off a bounce block. */
+  onBounce?: (blockKey: string, speed: number) => void;
+  /** Called every frame the player stands on a checkpoint block. */
+  onCheckpoint?: (x: number, y: number, z: number) => void;
   /** Called when the player breaks the surface of water. */
   onSplash?: () => void;
 }
@@ -143,6 +147,10 @@ export class Player implements PlayerHandle {
   /** Squash/stretch spring state: positive stretches, negative compresses. */
   private squash = 0;
   private squashVel = 0;
+  /** Block currently underfoot (null in the air), cached once per frame. */
+  private surface: BlockDef | null = null;
+  /** Fractional hazard damage banked from spike contact. */
+  private hazardAccum = 0;
   baseFov = 75;
   private alive = true;
   private minedRecently = false;
@@ -227,6 +235,8 @@ export class Player implements PlayerHandle {
     this.lastY = position.y;
     this.coyote = 0;
     this.jumpBuffer = 0;
+    this.surface = null;
+    this.hazardAccum = 0;
   }
 
   private resetFeel(): void {
@@ -235,6 +245,8 @@ export class Player implements PlayerHandle {
     this.jumpBuffer = 0;
     this.squash = 0;
     this.squashVel = 0;
+    this.hazardAccum = 0;
+    this.surface = null;
     if (this.modelRoot) this.modelRoot.scale.set(1, 1, 1);
   }
 
@@ -610,15 +622,21 @@ export class Player implements PlayerHandle {
         this.velocity.z *= Math.pow(0.0015, dt);
       }
     } else {
-      const maxSpeed = (this.crouching ? 1.9 : this.sprinting ? this.sprintSpeed : this.walkSpeed) * (this.inWater ? 0.62 : 1);
-      const accel = this.onGround ? 16 : this.inWater ? 7 : 4.2;
+      // Ground materials: turbo strips speed you up, ice keeps you sliding.
+      const surface = this.onGround ? this.surface : null;
+      const speedMul = surface?.speedMultiplier ?? 1;
+      const grip = surface?.friction ?? 1;
+      const maxSpeed = (this.crouching ? 1.9 : this.sprinting ? this.sprintSpeed : this.walkSpeed)
+        * speedMul * (this.inWater ? 0.62 : 1);
+      const accel = this.onGround ? 16 * grip : this.inWater ? 7 : 4.2;
       const targetX = moveX * maxSpeed;
       const targetZ = moveZ * maxSpeed;
       this.velocity.x += (targetX - this.velocity.x) * Math.min(1, accel * dt);
       this.velocity.z += (targetZ - this.velocity.z) * Math.min(1, accel * dt);
       if (!moving && this.onGround) {
-        this.velocity.x *= Math.pow(0.0009, dt);
-        this.velocity.z *= Math.pow(0.0009, dt);
+        const brake = Math.pow(0.0009, dt * grip);
+        this.velocity.x *= brake;
+        this.velocity.z *= brake;
       }
 
       const inWaterNow = this.checkWater();
@@ -661,6 +679,9 @@ export class Player implements PlayerHandle {
       this.groundProbe();
     }
 
+    // Cache the block underfoot for surface traits (bounce / speed / spikes / save).
+    this.surface = this.onGround && !this.flying ? this.readSurface() : null;
+
     if (!this.flying && this.onGround && this.fallDistance > 3.6 && !this.inWater) {
       if (this.fallDamageEnabled) {
         const dmg = Math.max(0, Math.floor((this.fallDistance - 3.2) * 1.25));
@@ -680,6 +701,36 @@ export class Player implements PlayerHandle {
         this.audio.play('land');
         this.addTrauma(Math.min(0.36, 0.1 + landing * 0.018));
       }
+    }
+
+    // Gameplay surface traits.
+    const pad = this.surface;
+    if (pad?.bounce && this.onGround && !wasGrounded) {
+      this.velocity.y = pad.bounce;
+      this.onGround = false;
+      this.surface = null;
+      this.coyote = 0;
+      this.jumpBuffer = 0;
+      this.addSquash(0.34);
+      this.addTrauma(0.12);
+      this.hooks.onBounce?.(pad.key, pad.bounce);
+    }
+    if (pad?.checkpoint && this.onGround) {
+      this.hooks.onCheckpoint?.(
+        Math.floor(this.position.x) + 0.5,
+        Math.floor(this.position.y) + 0.02,
+        Math.floor(this.position.z) + 0.5,
+      );
+    }
+    if (pad?.damagePerSecond && this.onGround) {
+      this.hazardAccum += pad.damagePerSecond * dt;
+      if (this.hazardAccum >= 1) {
+        const dmg = Math.floor(this.hazardAccum);
+        this.hazardAccum -= dmg;
+        this.damage(dmg, 'Spikes');
+      }
+    } else if (this.hazardAccum > 0) {
+      this.hazardAccum = Math.max(0, this.hazardAccum - dt * 4);
     }
 
     // Environmental checks.
@@ -1022,6 +1073,12 @@ export class Player implements PlayerHandle {
     const y = this.position.y + 0.2;
     const id = this.world.getBlock(this.position.x, y, this.position.z);
     return id !== 0 && blockById(id).key === 'lava';
+  }
+
+  /** The block directly underfoot, or null over air/liquids. */
+  private readSurface(): BlockDef | null {
+    const id = this.world.getBlock(this.position.x, this.position.y - 0.15, this.position.z);
+    return id ? blockById(id) : null;
   }
 
   private groundProbe(): boolean {

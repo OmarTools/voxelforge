@@ -34,19 +34,29 @@ and does nothing during play.
 ## 2. Block pads + block flags
 Level-design vocabulary for platformer and arena templates.
 
-- [ ] Extend `BlockDef` with optional traits: `bounce`, `speedMultiplier`,
-      `damagePerSecond`, `checkpoint`, and expose them from the block registry.
-- [ ] **Bounce pad** block (slime/launch pad): landing launches the player, plays a sound,
+- [x] Extend `BlockDef` with optional traits: `bounce`, `speedMultiplier`, `friction`,
+      `damagePerSecond`, `checkpoint`, and expose them from the block registry via
+      `blockTraits()`.
+- [x] **Bounce pad** block (slime/launch pad): landing launches the player, plays a sound,
       spawns dust, and triggers the squash/stretch from slice 1.
-- [ ] **Speed surface** block (turbo strip) and real friction on ice/mud:
-      `speedMultiplier` applies to ground movement and acceleration.
-- [ ] **Checkpoint pad** block: standing on it sets the respawn point once, with a toast,
+- [x] **Speed surface** block (turbo strip) and real friction on ice/mud:
+      `speedMultiplier` applies to ground movement and acceleration; `friction` scales grip
+      and braking (ice is 0.16, turbo keeps 1.3).
+- [x] **Checkpoint pad** block: standing on it sets the respawn point once, with a toast,
       sound and particle pulse.
-- [ ] **Hazard** block (spikes): damage over time with an invulnerability window, distinct
+- [x] **Hazard** block (spikes): damage over time with an invulnerability window, distinct
       from lava.
-- [ ] **Trait badges** in the studio block palette (Bounce / Boost / Save / Hazard / Light)
-      so the new blocks are discoverable.
-- [ ] At least one parkour template updated to use real pads instead of radius triggers.
+- [x] **Trait badges** in the studio block palette (Bounce / Boost / Save / Hazard / Light)
+      so the new blocks are discoverable, plus trait chips in the block inspector.
+- [x] At least one parkour template updated to use real pads instead of radius triggers.
+
+Notes: a fifth trait `friction` was added beyond the four planned so ice could slide
+instead of only speeding up. Bounce pads fire only on landing (`!wasGrounded`), which
+avoids the endless-bounce bug in the reference project. Magma and cactus keep their old
+contact behaviour; only the new `spike_block` deals trait damage. Parkour Spire now has a
+base save pad, three bounce pads and two checkpoint pads in its tower, and a new
+`pad_gauntlet` prefab (turbo → bounce → spikes → save) beside it; the old invisible
+radius `checkpoints` are gone.
 
 Acceptance: a test level can be built only from pads and hazards and completed; existing
 templates and saves are unchanged; block ids stay stable.

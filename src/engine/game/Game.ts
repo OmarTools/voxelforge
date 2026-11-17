@@ -797,6 +797,8 @@ export class Game {
       onNotify: (message, kind) => this.toast(message, kind),
       onStep: (blockKey) => this.ambient.onStep(blockKey),
       onLand: (impact, blockKey) => this.ambient.onLand(impact, blockKey),
+      onBounce: (blockKey, speed) => this.onPadBounce(blockKey, speed),
+      onCheckpoint: (x, y, z) => this.onPadCheckpoint(x, y, z),
       onSplash: () => this.ambient.onSplash(),
     };
     inventory.onChange = () => {
@@ -2623,6 +2625,27 @@ export class Game {
       }
     }
     if (this.checkpointFx <= 0) this.checkpointFx = 1.4;
+  }
+
+  // ------------------------------------------------------------- gameplay pads
+
+  /** Launch feedback for a bounce pad: sound, dust and a script event. */
+  private onPadBounce(blockKey: string, speed: number): void {
+    const at = this.player.position;
+    this.audio.play('jump', 1);
+    this.particles.burst(new THREE.Vector3(at.x, at.y + 0.1, at.z), '#8ce05f', 18, { speed: 4.6, life: 0.7, size: 0.14 });
+    this.scripts?.emit('bounce', { block: blockKey, amount: speed });
+  }
+
+  /** Standing on a checkpoint pad moves your respawn point (once per pad). */
+  private onPadCheckpoint(x: number, y: number, z: number): void {
+    const target = new THREE.Vector3(x, y, z);
+    if (this.respawnPoint.distanceToSquared(target) < 0.25) return;
+    this.respawnPoint.copy(target);
+    this.toast('Checkpoint saved.', 'good');
+    this.audio.play('checkpoint');
+    this.particles.sparkle(target.clone().add(new THREE.Vector3(0, 0.4, 0)), '#7fe5ff', 20);
+    this.scripts?.emit('checkpoint', { block: 'checkpoint_pad', amount: 1 });
   }
 
   // --------------------------------------------------------------------- waves

@@ -1573,6 +1573,133 @@ export function drawTile(name: string): HTMLCanvasElement {
       speckle(ctx, rand, ['#282143', '#4f4378'], 6, 1);
       break;
 
+    /* ---------------------------------------------------------- gameplay pads */
+    case 'bounce_pad_top': {
+      paintBase(ctx, rand, '#4f9b3f', 9);
+      // Raised rim.
+      px(ctx, 0, 0, '#8ce05f', TILE, 1);
+      px(ctx, 0, 0, '#8ce05f', 1, TILE);
+      px(ctx, 0, 15, '#2f6327', TILE, 1);
+      px(ctx, 15, 0, '#2f6327', 1, TILE);
+      // Upward launch chevron.
+      for (let i = 0; i < 4; i++) {
+        px(ctx, 7 - i, 5 + i, '#eaffd8', 2 + i * 2, 1);
+      }
+      px(ctx, 7, 9, '#eaffd8', 2, 4);
+      px(ctx, 7, 9, '#b9f095', 1, 4);
+      // Gloss.
+      px(ctx, 2, 2, 'rgba(214,255,186,0.55)', 4, 1);
+      px(ctx, 2, 3, 'rgba(214,255,186,0.35)', 1, 3);
+      speckle(ctx, rand, ['#3d7d33', '#6fbe55'], 8, 1);
+      break;
+    }
+    case 'bounce_pad_side': {
+      paintBase(ctx, rand, '#2f6a2c', 11);
+      px(ctx, 0, 0, '#8ce05f', TILE, 3);
+      px(ctx, 0, 3, '#4f9b3f', TILE, 2);
+      px(ctx, 0, 5, '#2a5a26', TILE, 1);
+      // Slime drips over the casing.
+      for (let i = 0; i < 6; i++) {
+        const x = 1 + i * 3;
+        px(ctx, x, 6, '#4f9b3f', 2, 1 + Math.floor(rand() * 3));
+      }
+      px(ctx, 0, 15, '#1f4a1e', TILE, 1);
+      speckle(ctx, rand, ['#6fbe55', '#1f4a1e'], 9, 1);
+      break;
+    }
+    case 'speed_pad_top': {
+      paintBase(ctx, rand, '#1b262c', 6);
+      // Diagonal powered stripes.
+      for (let i = -TILE; i < TILE; i += 5) {
+        for (let y = 0; y < TILE; y++) {
+          const x = i + y;
+          if (x >= 0 && x < TILE) px(ctx, x, y, '#39d7e8');
+          if (x + 1 >= 0 && x + 1 < TILE) px(ctx, x + 1, y, '#1d8f9c');
+        }
+      }
+      px(ctx, 0, 0, '#48606c', TILE, 1);
+      px(ctx, 0, 15, '#0c1418', TILE, 1);
+      px(ctx, 0, 0, '#48606c', 1, TILE);
+      px(ctx, 15, 0, '#0c1418', 1, TILE);
+      speckle(ctx, rand, ['#54f0ff', '#12454d'], 6, 1);
+      break;
+    }
+    case 'speed_pad_side': {
+      paintBase(ctx, rand, '#2a3740', 7);
+      px(ctx, 0, 2, '#0f171b', TILE, 2);
+      px(ctx, 0, 5, '#39d7e8', TILE, 1);
+      px(ctx, 0, 6, '#1d8f9c', TILE, 1);
+      px(ctx, 0, 0, '#3d5560', TILE, 1);
+      px(ctx, 0, 15, '#131c21', TILE, 1);
+      px(ctx, 1, 10, '#5a6f7c', 1, 1);
+      px(ctx, 14, 10, '#5a6f7c', 1, 1);
+      px(ctx, 1, 13, '#141d22', TILE - 2, 1);
+      speckle(ctx, rand, ['#4a5b66', '#1b262c'], 8, 1);
+      break;
+    }
+    case 'checkpoint_pad_top': {
+      paintBase(ctx, rand, '#1d2b33', 7);
+      // Glowing ring.
+      const ring: Array<[number, number]> = [
+        [8, 2], [9, 2], [10, 3], [11, 4], [12, 5], [13, 6], [13, 7], [13, 8],
+        [12, 9], [11, 10], [10, 11], [9, 12], [8, 12], [7, 12], [6, 11], [5, 10],
+        [4, 9], [3, 8], [3, 7], [3, 6], [4, 5], [5, 4], [6, 3], [7, 2],
+      ];
+      for (const [x, y] of ring) px(ctx, x, y, '#5ce1ff');
+      px(ctx, 7, 6, '#e8fdff', 2, 2);
+      px(ctx, 6, 7, '#bff6ff', 4, 2);
+      px(ctx, 7, 9, '#8ceaff', 2, 1);
+      // Metal corners.
+      px(ctx, 0, 0, '#3d5461', 2, 2);
+      px(ctx, 14, 0, '#3d5461', 2, 2);
+      px(ctx, 0, 14, '#16232a', 2, 2);
+      px(ctx, 14, 14, '#16232a', 2, 2);
+      break;
+    }
+    case 'checkpoint_pad_side': {
+      paintBase(ctx, rand, '#2b3a44', 8);
+      px(ctx, 0, 0, '#3d5461', TILE, 1);
+      px(ctx, 0, 15, '#16232a', TILE, 1);
+      px(ctx, 0, 5, '#5ce1ff', TILE, 2);
+      px(ctx, 0, 7, '#2a8ea6', TILE, 1);
+      for (let x = 2; x < TILE; x += 5) px(ctx, x, 10, '#7fe5ff', 1, 1);
+      px(ctx, 1, 12, '#101a20', TILE - 2, 2);
+      speckle(ctx, rand, ['#3a4d59', '#1b262d'], 8, 1);
+      break;
+    }
+    case 'spikes_top': {
+      paintBase(ctx, rand, '#2a2f34', 6);
+      for (let gy = 0; gy < 4; gy++) {
+        for (let gx = 0; gx < 4; gx++) {
+          const x = 1 + gx * 4;
+          const y = 1 + gy * 4;
+          px(ctx, x, y, '#171b1f', 3, 3);
+          px(ctx, x, y, '#aab4bb', 2, 2);
+          px(ctx, x, y, '#eef4f8', 1, 1);
+          px(ctx, x + 2, y + 2, '#6d7780', 1, 1);
+        }
+      }
+      px(ctx, 0, 0, '#3a434b', TILE, 1);
+      px(ctx, 0, 15, '#121619', TILE, 1);
+      break;
+    }
+    case 'spikes_side': {
+      paintBase(ctx, rand, '#252a2f', 7);
+      px(ctx, 0, 12, '#39424a', TILE, 1);
+      px(ctx, 0, 13, '#141719', TILE, 3);
+      for (let i = 0; i < 4; i++) {
+        const cx = 2 + i * 4;
+        for (let h = 0; h < 6; h++) {
+          const w = 1 + Math.floor(h / 2) * 2;
+          px(ctx, cx - Math.floor(w / 2), 11 - h, '#cfd8de', w, 1);
+        }
+        px(ctx, cx, 6, '#f6fbff', 1, 1);
+      }
+      px(ctx, 1, 13, '#3a444c', 1, 1);
+      px(ctx, 14, 13, '#3a444c', 1, 1);
+      break;
+    }
+
     case 'missing':
     default: {
       for (let y = 0; y < TILE; y += 4) {

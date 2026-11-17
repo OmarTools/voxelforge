@@ -450,16 +450,45 @@ export const PREFABS: Prefab[] = [
     size: [11, 30, 11], tags: ['parkour', 'challenge'], glyph: '⇧',
     build(s) {
       s.fill(-2, 0, -2, 2, 0, 2, 'stone_bricks');
+      // A real save pad at the base replaces the old radius trigger.
+      s.set(0, 1, 0, 'checkpoint_pad');
       for (let i = 0; i < 16; i++) {
         const y = 2 + i * 2;
         const angle = i * 1.35;
         const r = 3.3;
         const x = Math.round(Math.cos(angle) * r);
         const z = Math.round(Math.sin(angle) * r);
-        s.fill(x, y, z, x, y, z, i % 4 === 3 ? 'glowstone' : i % 3 === 0 ? 'wool_yellow' : 'quartz_block');
+        const save = i === 5 || i === 10;
+        const launch = i === 3 || i === 8 || i === 12;
+        if (save || launch) {
+          // Widen the landing so the pad is easy to hit, then set the pad.
+          s.fill(x - 1, y, z - 1, x + 1, y, z + 1, i % 3 === 0 ? 'wool_yellow' : 'quartz_block');
+          s.set(x, y, z, save ? 'checkpoint_pad' : 'bounce_pad');
+        } else {
+          s.fill(x, y, z, x, y, z, i % 4 === 3 ? 'glowstone' : i % 3 === 0 ? 'wool_yellow' : 'quartz_block');
+        }
         if (i === 15) s.set(0, 33, 0, 'crystal_block');
       }
-      s.torch(0, 2, 0);
+      s.torch(-2, 2, 2);
+      s.torch(2, 2, -2);
+    },
+  },
+  {
+    key: 'pad_gauntlet', name: 'Pad Gauntlet',
+    description: 'A turbo lane, a launch pad, a spike bed and a save pad: a compact course for the new block traits.',
+    size: [7, 3, 10], tags: ['parkour', 'pads', 'tutorial'], glyph: '⇉',
+    build(s) {
+      s.fill(-3, 0, -4, 3, 0, 5, 'stone_bricks');
+      // Turbo lane, then a launch pad.
+      s.fill(-1, 1, -3, 1, 1, -1, 'speed_pad');
+      s.fill(-1, 1, 0, 1, 1, 0, 'bounce_pad');
+      // Spike bed to clear in the air.
+      s.fill(-2, 1, 2, 2, 1, 3, 'spike_block');
+      // Save pad at the far end.
+      s.fill(-1, 1, 5, 1, 1, 5, 'checkpoint_pad');
+      // Side curbs.
+      s.fill(-3, 1, -4, -3, 1, 5, 'stone_bricks');
+      s.fill(3, 1, -4, 3, 1, 5, 'stone_bricks');
     },
   },
   {

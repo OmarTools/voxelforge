@@ -9,6 +9,17 @@
 - **Studio zen mode** (`engine/game/StudioUI.ts`, `style.css`): press `H` or the new
   **Zen** button to hide the studio dock, panels and tool strip for a clean view of the
   world; the "Show studio dock" pill (or `H` again) brings them back.
+- **Gameplay block traits** (`engine/world/Blocks.ts`, `engine/game/Player.ts`,
+  `engine/render/BlockTextureArt.ts`, `content/Prefabs.ts`): blocks can now carry
+  `bounce`, `speedMultiplier`, `friction`, `damagePerSecond` and `checkpoint`, exposed by
+  `blockTraits()`. Four new blocks use them — **Bounce Pad** (launches on landing, with
+  sound, dust and squash), **Turbo Strip** (1.85× ground speed with extra grip),
+  **Checkpoint Pad** (saves the respawn point with a toast and particle pulse) and
+  **Spikes** (4 damage/second with the usual hurt window). Ice is now genuinely slippery
+  (0.16 friction, +12% top speed). The studio palette shows a trait badge on every
+  gameplay block and the block inspector lists the full trait set. Parkour Spire was
+  rebuilt with real pads (3 bounce pads, 2 checkpoint pads and a base save pad) and gains a
+  `pad_gauntlet` prefab; its old invisible radius checkpoints were removed.
 - **Real lighting engine** (`src/engine/world/Lighting.ts`). Sky light and block light
   flood-fill across chunk borders and update incrementally when blocks are placed or
   broken. Blocks' `light` values (torch, lantern, glowstone, lava, crystal, towers…) were

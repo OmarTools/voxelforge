@@ -10,7 +10,7 @@ import {
   type AssetEntry,
   type AssetKind,
 } from '../../content/Models';
-import { BLOCKS, BLOCK_CATEGORIES, blockById } from '../world/Blocks';
+import { BLOCKS, BLOCK_CATEGORIES, blockById, blockTraits } from '../world/Blocks';
 import { PREFABS, PREFAB_TAGS, findPrefabs, type Prefab } from '../../content/Prefabs';
 import { escapeHtml } from '../core/Utils';
 import { WORLD_HEIGHT } from '../world/Chunk';
@@ -1356,6 +1356,7 @@ export class StudioUI {
     this.blockKey = key;
     this.setTool('paint');
     this.renderList();
+    this.updateSelectedBlockInfo();
     this.renderRight();
   }
 
@@ -1461,12 +1462,10 @@ export class StudioUI {
       </div>
       <div class="panel-section">
         <div class="panel-title">Selected block</div>
-        <div class="prop-static" data-selected-block>
-          <img src="${this.game.atlas.getBlockIcon(this.blockKey)}" alt="" style="width:28px;height:28px;image-rendering:pixelated">
-          <span>${escapeHtml(this.blockName(this.blockKey))}</span>
-        </div>
+        <div class="prop-static" data-selected-block></div>
       </div>
     `;
+    this.updateSelectedBlockInfo();
     const search = this.leftContent.querySelector<HTMLInputElement>('[data-list-search]');
     search?.addEventListener('input', () => {
       this.blockQuery = search.value;
@@ -1670,6 +1669,23 @@ export class StudioUI {
     return `<span class="glyph">${assetGlyph(asset)}</span>`;
   }
 
+  private updateSelectedBlockInfo(): void {
+    const host = this.leftContent.querySelector<HTMLElement>('[data-selected-block]');
+    if (!host) return;
+    const def = blockById(BLOCKS.find((entry) => entry.key === this.blockKey)?.id ?? 0);
+    const traits = blockTraits(def);
+    host.innerHTML = `
+      <img src="${this.game.atlas.getBlockIcon(def.key)}" alt="" style="width:30px;height:30px;image-rendering:pixelated">
+      <div style="min-width:0">
+        <div class="entity-name">${escapeHtml(def.name)}</div>
+        <div class="trait-row">
+          ${traits.map((t) => `<span class="trait-chip" style="color:${t.color};border-color:${t.color}55" title="${escapeHtml(t.label)}">${t.glyph} ${escapeHtml(t.label)}</span>`).join('')
+            || '<span class="trait-none">Building block</span>'}
+        </div>
+      </div>
+    `;
+  }
+
   private renderBlockList(container: HTMLElement): void {
     const query = this.blockQuery.trim().toLowerCase();
     const blocks = BLOCKS.filter((entry) => {
@@ -1681,11 +1697,21 @@ export class StudioUI {
     const count = this.leftContent.querySelector<HTMLElement>('[data-list-count]');
     if (count) count.textContent = `${blocks.length} blocks`;
     container.className = 'block-palette';
-    container.innerHTML = blocks.map((entry) => `
-      <button type="button" class="block-swatch ${entry.key === this.blockKey ? 'active' : ''}" data-block="${escapeHtml(entry.key)}" title="${escapeHtml(entry.name)}">
+    container.innerHTML = blocks.map((entry) => {
+      const traits = blockTraits(entry);
+      const badge = traits[0]
+        ? `<span class="swatch-trait" style="color:${traits[0].color}">${traits[0].glyph}</span>`
+        : '';
+      const title = traits.length
+        ? `${entry.name} — ${traits.map((t) => t.label).join(', ')}`
+        : entry.name;
+      return `
+      <button type="button" class="block-swatch ${entry.key === this.blockKey ? 'active' : ''}" data-block="${escapeHtml(entry.key)}" title="${escapeHtml(title)}">
         <img src="${this.game.atlas.getBlockIcon(entry.key)}" alt="${escapeHtml(entry.name)}" loading="lazy">
+        ${badge}
       </button>
-    `).join('') || '<div class="empty-selection">No blocks match that search.</div>';
+    `;
+    }).join('') || '<div class="empty-selection">No blocks match that search.</div>';
     container.querySelectorAll<HTMLElement>('[data-block]').forEach((swatch) => {
       swatch.addEventListener('click', () => this.selectBlock(swatch.dataset.block ?? 'grass_block'));
     });
@@ -1972,6 +1998,13 @@ export class StudioUI {
             <div class="studio-stat"><b>${def.opaque ? 'Yes' : 'No'}</b><span>opaque</span></div>
           </div>
         </div>
+        ${blockTraits(def).length ? `
+        <div class="panel-section">
+          <div class="panel-title">Gameplay traits</div>
+          <div class="trait-row">
+            ${blockTraits(def).map((t) => `<span class="trait-chip" style="color:${t.color};border-color:${t.color}55">${t.glyph} ${escapeHtml(t.label)}</span>`).join('')}
+          </div>
+        </div>` : ''}
         <div class="panel-section">
           <div class="panel-title">Actions</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
