@@ -1,8 +1,28 @@
 import { ASSETS, type AssetEntry } from './Models';
 
 export type EntityClass = 'npc' | 'monster' | 'animal' | 'prop';
-export type AIBehavior = 'idle' | 'wander' | 'hostile' | 'ranged' | 'flying' | 'guard' | 'flee' | 'stationary' | 'exploder';
+export type AIBehavior =
+  | 'idle' | 'wander' | 'hostile' | 'ranged' | 'flying' | 'guard' | 'flee' | 'stationary' | 'exploder'
+  // Behavior presets. Existing entities never use these, so their AI is unchanged.
+  | 'turret' | 'hopper' | 'boss' | 'mount';
 export type EntityAttack = 'melee' | 'ranged' | 'explode' | 'none';
+
+/** Readable names for the behavior dropdown and the entity inspector. */
+export const AI_BEHAVIOR_LABELS: Record<AIBehavior, string> = {
+  idle: 'Idle',
+  wander: 'Wander',
+  hostile: 'Hostile',
+  ranged: 'Ranged attacker',
+  flying: 'Flyer',
+  guard: 'Guard',
+  flee: 'Flee',
+  stationary: 'Stationary',
+  exploder: 'Exploder',
+  turret: 'Turret — stationary auto-aim',
+  hopper: 'Hopper — arcing leaps',
+  boss: 'Boss — chase, leap, bolt volley',
+  mount: 'Mount — rideable (press R)',
+};
 
 export interface ShopOffer {
   item: string;
@@ -41,6 +61,8 @@ export interface EntityDefinition {
   explodeRadius?: number;
   spawnBiomes?: string[];
   lightAvoidance?: boolean;
+  /** Rideable mount: ground vehicles follow movement keys, air mounts also climb and dive. */
+  mount?: 'ground' | 'air';
 }
 
 interface EntryOptions extends Partial<EntityDefinition> {
@@ -132,7 +154,7 @@ const CREATURE_DEFS: Record<string, EntryOptions> = {
   frost_dragon: { class: 'monster', behavior: 'flying', attack: 'ranged', health: 180, damage: 17, speed: 3.2, flying: true, sight: 28, attackRange: 18, xp: 180, boss: true, hostileToPlayer: true, drops: [{ item: 'dragon_scale', min: 3, max: 5 }, { item: 'crystal_shard', min: 3, max: 6 }] },
 };
 
-export const ENTITY_DEFS: EntityDefinition[] = ASSETS.filter((a) => a.kind !== 'prop').map((asset) => {
+const BASE_DEFS: EntityDefinition[] = ASSETS.filter((a) => a.kind !== 'prop').map((asset) => {
   const raw = asset.kind === 'character' ? HUMAN_DEFS[asset.id] : CREATURE_DEFS[asset.id];
   if (!raw) throw new Error(`Entity definition missing for ${asset.key}`);
   const isHuman = asset.kind === 'character';
@@ -170,6 +192,117 @@ export const ENTITY_DEFS: EntityDefinition[] = ASSETS.filter((a) => a.kind !== '
     explodeRadius: raw.explodeRadius,
   } as EntityDefinition;
 });
+
+/**
+ * Behavior archetypes built on existing rigs. They are complete entity
+ * definitions, so they work in templates, scripts, studio placement and saves
+ * without touching the original assets.
+ */
+function preset(key: string, sourceKey: string, overrides: Partial<EntityDefinition>): EntityDefinition {
+  const source = BASE_DEFS.find((d) => d.key === sourceKey);
+  if (!source) throw new Error(`Entity preset "${key}" needs a missing source "${sourceKey}"`);
+  return {
+    ...source,
+    ...overrides,
+    key,
+    assetKey: source.assetKey,
+    tags: [...source.tags, ...(overrides.tags ?? [])],
+  } as EntityDefinition;
+}
+
+export const ENTITY_PRESETS: EntityDefinition[] = [
+  preset('creature:turret_sentry', 'human:robot_sentinel', {
+    name: 'Sentry Turret',
+    role: 'Automated Defense',
+    class: 'monster',
+    behavior: 'turret',
+    attack: 'ranged',
+    health: 52,
+    damage: 6,
+    speed: 0,
+    attackRange: 15,
+    cooldown: 1.4,
+    sight: 20,
+    xp: 32,
+    scale: 1.05,
+    hostileToPlayer: true,
+    boss: false,
+    drops: [{ item: 'iron_ingot', min: 1, max: 2 }, { item: 'redstone', min: 2, max: 4 }],
+    tags: ['turret'],
+  }),
+  preset('creature:hopper_toad', 'creature:slime', {
+    name: 'Leaping Slime',
+    role: 'Hopper',
+    class: 'monster',
+    behavior: 'hopper',
+    attack: 'melee',
+    health: 30,
+    damage: 6,
+    speed: 2.4,
+    cooldown: 1,
+    sight: 15,
+    xp: 18,
+    hostileToPlayer: true,
+    tags: ['hopper'],
+  }),
+  preset('creature:boss_colossus', 'creature:stone_golem', {
+    name: 'Siege Colossus',
+    role: 'Siege Boss',
+    class: 'monster',
+    behavior: 'boss',
+    attack: 'ranged',
+    health: 170,
+    damage: 12,
+    speed: 2.1,
+    attackRange: 13,
+    cooldown: 1.6,
+    sight: 22,
+    xp: 130,
+    scale: 1.3,
+    boss: true,
+    hostileToPlayer: true,
+    tags: ['boss'],
+  }),
+  preset('creature:mount_horse', 'creature:horse', {
+    name: 'Trail Horse',
+    role: 'Ground Mount',
+    class: 'animal',
+    behavior: 'mount',
+    mount: 'ground',
+    attack: 'none',
+    health: 40,
+    damage: 0,
+    speed: 8.5,
+    sight: 0,
+    xp: 0,
+    hostileToPlayer: false,
+    boss: false,
+    drops: [],
+    tags: ['mount'],
+  }),
+  preset('creature:mount_glider', 'creature:ember_dragon', {
+    name: 'Ember Glider',
+    role: 'Sky Mount',
+    class: 'animal',
+    behavior: 'mount',
+    mount: 'air',
+    attack: 'none',
+    health: 90,
+    damage: 0,
+    speed: 10,
+    attackRange: 0,
+    sight: 0,
+    xp: 0,
+    scale: 0.5,
+    flying: true,
+    hostileToPlayer: false,
+    boss: false,
+    drops: [],
+    tags: ['mount', 'air'],
+  }),
+];
+
+export const ENTITY_DEFS: EntityDefinition[] = [...BASE_DEFS, ...ENTITY_PRESETS];
 
 export const ENTITY_BY_KEY = new Map(ENTITY_DEFS.map((d) => [d.key, d]));
 

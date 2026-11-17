@@ -290,6 +290,10 @@ export class Game {
   readonly scripts: ScriptRuntime;
   cameraMode: CameraMode = 'first';
   vehicleStyle: 'kart' | 'car' = 'kart';
+  /** The entity currently being ridden, if any. */
+  mountedEntity: GameEntity | null = null;
+  private mountSeatHeight = 0;
+  private mountReturnCamera: CameraMode | null = null;
   race: RaceSystem | null = null;
   sim: SimSystem | null = null;
 
@@ -1272,6 +1276,29 @@ export class Game {
       }
     }
 
+    if (this.mountedEntity) {
+      const mount = this.mountedEntity;
+      if (!mount.alive) {
+        this.dismount();
+      } else {
+        const airMount = mount.def.mount === 'air';
+        const forward = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
+        const strafe = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0);
+        const climb = input.down('Space') ? 1 : 0;
+        const dive = airMount && (input.down('ShiftLeft') || input.down('ControlLeft') || input.down('ControlRight')) ? 1 : 0;
+        mount.rideStep(simDt, {
+          forward,
+          strafe,
+          up: climb - dive,
+          yaw: player.yaw,
+          sprint: input.down('ShiftLeft') && !airMount,
+        });
+        player.position.set(mount.position.x, mount.position.y + this.mountSeatHeight, mount.position.z);
+        player.velocity.set(0, 0, 0);
+        player.onGround = true;
+      }
+    }
+
     const before = player.position.clone();
     player.update(simDt, input, { paused: this.race?.controlsLocked ?? false });
     this.stats.distance += before.distanceTo(player.position);
@@ -1387,6 +1414,13 @@ export class Game {
       return;
     }
     if (this.uiOpen || this.paused || this.studioOpen) return;
+
+    // Mounts claim R before simulation prompts: R to mount or step off.
+    if (event.code === 'KeyR' && (this.mountedEntity || this.nearestMount())) {
+      event.preventDefault();
+      this.toggleMount();
+      return;
+    }
 
     if (event.code === 'KeyR' && this.sim) {
       const action = this.sim.hud().actions?.find((entry) => !entry.disabled);
@@ -2127,6 +2161,74 @@ export class Game {
     return enabled;
   }
 
+  // ------------------------------------------------------------------- mounts
+
+  nearestMount(radius = 4.5): GameEntity | null {
+    if (!this.player || !this.entities) return null;
+    return this.entities.nearest(this.player.position, radius, (entity) => entity.alive && !!entity.def.mount);
+  }
+
+  /** R near a rideable entity mounts it; R while riding steps off. */
+  toggleMount(): boolean {
+    if (this.mountedEntity) {
+      this.dismount();
+      return false;
+    }
+    const mount = this.nearestMount();
+    if (!mount) {
+      this.toast('No mount nearby.', 'warn');
+      return false;
+    }
+    this.mountEntity(mount);
+    return true;
+  }
+
+  mountEntity(entity: GameEntity): void {
+    if (!this.player || this.mountedEntity || !entity.def.mount) return;
+    if (this.player.vehicleMode) this.setVehicleMode(false, this.vehicleStyle, false);
+    this.mountedEntity = entity;
+    entity.mounted = true;
+    entity.aggro = false;
+    entity.moveOverride = null;
+    this.mountSeatHeight = Math.max(0.5, entity.def.bodyHeight * entity.def.scale * 0.9 + 0.18);
+    this.player.riding = true;
+    this.mountReturnCamera = this.player.cameraMode;
+    this.player.setCameraMode('third');
+    this.cameraMode = this.player.cameraMode;
+    this.hud.setMount(
+      `Riding ${entity.displayName}`,
+      entity.def.mount === 'air' ? 'WASD fly · Space climb · Shift dive · R dismount' : 'WASD steer · Shift gallop · R dismount',
+    );
+    this.audio.play('click');
+    this.toast(`Mounted ${entity.displayName}.`, 'good');
+    this.scripts.emit('mount', { entity: entity.def.key, target: entity.displayName });
+  }
+
+  dismount(): void {
+    const entity = this.mountedEntity;
+    if (!entity || !this.player) return;
+    this.mountedEntity = null;
+    entity.mounted = false;
+    this.player.riding = false;
+    // Step off to the rider's right, on the ground when possible.
+    const right = new THREE.Vector3(Math.cos(this.player.yaw), 0, -Math.sin(this.player.yaw));
+    const spot = new THREE.Vector3(
+      entity.position.x + right.x * 1.5,
+      entity.position.y + 0.5,
+      entity.position.z + right.z * 1.5,
+    );
+    const ground = this.world?.getNearestGround(spot.x, spot.z, Math.ceil(entity.position.y + 3)) ?? -1;
+    if (ground >= 0) spot.y = ground;
+    this.player.teleport(spot);
+    this.player.setCameraMode(this.mountReturnCamera ?? 'third');
+    this.mountReturnCamera = null;
+    this.cameraMode = this.player.cameraMode;
+    this.hud.setMount(null);
+    this.audio.play('click');
+    this.toast(`Stepped off ${entity.displayName}.`, 'info');
+    this.scripts.emit('dismount', { entity: entity.def.key });
+  }
+
   // ------------------------------------------------------------------- combat
 
   private onEntityKilled(entity: GameEntity, byPlayer: boolean): void {
@@ -2143,6 +2245,7 @@ export class Game {
 
   private handleDeath(source: string): void {
     this.stats.deaths += 1;
+    if (this.mountedEntity) this.dismount();
     this.endGame(false, 'You Died', `${source} · Day ${this.dayCount}`);
   }
 
@@ -2410,6 +2513,13 @@ export class Game {
       this.worldFx = null;
     }
     this.raceFinishTimer = 0;
+    if (this.mountedEntity) {
+      this.mountedEntity.mounted = false;
+      this.mountedEntity = null;
+    }
+    this.mountReturnCamera = null;
+    if (this.player) this.player.riding = false;
+    this.hud?.setMount(null);
     this.studio.close();
     this.input.exitLock();
     if (this.studioPropsGroup) this.studioPropsGroup.clear();

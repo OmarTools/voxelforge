@@ -545,6 +545,25 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .wave-banner .sub { margin-top: 4px; color: #d5b984; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; }
 @keyframes banner-in { 0% { opacity: 0; transform: translate(-50%, -14px) scale(0.94); } 100% { opacity: 1; transform: translate(-50%, 0) scale(1); } }
 
+.mount-banner {
+  position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 9px;
+  padding: 6px 11px 6px 9px; pointer-events: none;
+  background: linear-gradient(180deg, rgba(18, 24, 18, 0.92), rgba(8, 12, 9, 0.86));
+  border: 1px solid #4d6b45; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(190, 235, 140, 0.08);
+  backdrop-filter: blur(8px);
+}
+.mount-banner .mount-glyph {
+  font-size: 15px; color: #bce85d; text-shadow: 0 0 8px rgba(140, 224, 95, 0.55);
+}
+.mount-banner .mount-text { display: flex; flex-direction: column; gap: 1px; }
+.mount-banner .mount-label {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: #eaf7d8;
+  text-transform: uppercase;
+}
+.mount-banner .mount-hint { font-family: var(--mono); font-size: 8px; color: #93a98a; letter-spacing: 0.04em; }
+.mount-banner .kbd { font-size: 9px; }
+
 .race-panel {
   position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
   min-width: 208px; padding: 8px 16px 9px; text-align: center; pointer-events: none;

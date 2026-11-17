@@ -16,7 +16,7 @@ import { escapeHtml } from '../core/Utils';
 import { WORLD_HEIGHT } from '../world/Chunk';
 import type { Game, StudioProp, StudioTool } from './Game';
 import type { GameEntity } from '../entities/EntityManager';
-import type { AIBehavior } from '../../content/EntityTypes';
+import { AI_BEHAVIOR_LABELS, ENTITY_PRESETS, entityDef, type AIBehavior } from '../../content/EntityTypes';
 import type { WeatherKind } from '../render/Sky';
 import type { WorldRules } from '../../content/Templates';
 
@@ -49,6 +49,7 @@ const RULE_ROWS: Array<{ key: keyof WorldRules; label: string; hint: string }> =
 
 const BEHAVIORS: AIBehavior[] = [
   'idle', 'wander', 'hostile', 'ranged', 'flying', 'guard', 'flee', 'stationary', 'exploder',
+  'turret', 'hopper', 'boss', 'mount',
 ];
 
 const WEATHER: Array<{ key: WeatherKind; label: string; glyph: string }> = [
@@ -1322,13 +1323,17 @@ export class StudioUI {
   private activeAssetKind(): AssetKind | 'imported' {
     const entry = this.activeAssetEntry();
     if (entry) return entry.kind;
+    const preset = entityDef(this.activeAssetKey);
+    if (preset) return preset.class === 'npc' ? 'character' : 'creature';
     return this.game.studioAssets.some((asset) => asset.key === this.activeAssetKey) ? 'imported' : 'prop';
   }
 
   private activeAssetName(): string {
     const entry = this.activeAssetEntry();
     if (entry) return entry.name;
-    return this.game.studioAssets.find((asset) => asset.key === this.activeAssetKey)?.name ?? 'Asset';
+    return entityDef(this.activeAssetKey)?.name
+      ?? this.game.studioAssets.find((asset) => asset.key === this.activeAssetKey)?.name
+      ?? 'Asset';
   }
 
   private blockName(key: string): string {
@@ -1341,6 +1346,16 @@ export class StudioUI {
     this.activeAssetKey = key;
     this.setTool(entry.kind === 'prop' ? 'prop' : 'entity');
     this.renderList();
+    this.renderRight();
+  }
+
+  /** Select one of the behavior archetypes (turret, hopper, boss, mount). */
+  private selectPreset(key: string): void {
+    const preset = entityDef(key);
+    if (!preset || !ENTITY_PRESETS.some((entry) => entry.key === key)) return;
+    this.activeAssetKey = key;
+    this.setTool('entity');
+    this.renderLeft();
     this.renderRight();
   }
 
@@ -1399,6 +1414,17 @@ export class StudioUI {
         </select>
       </div>
       <div class="panel-section">
+        <div class="panel-title">Behavior archetypes <span class="spacer"></span><span>${ENTITY_PRESETS.length}</span></div>
+        <div class="entity-list">
+          ${ENTITY_PRESETS.map((preset) => `
+            <div class="entity-row ${this.activeAssetKey === preset.key ? 'selected' : ''}" data-preset="${escapeHtml(preset.key)}" role="button" tabindex="0" title="${escapeHtml(preset.role)} — ${escapeHtml(AI_BEHAVIOR_LABELS[preset.behavior])}">
+              <span class="entity-dot ${preset.mount ? 'marker' : 'hostile'}"></span>
+              <span class="entity-name">${escapeHtml(preset.name)}</span>
+              <span class="entity-type">${escapeHtml(preset.role)}</span>
+            </div>`).join('')}
+        </div>
+      </div>
+      <div class="panel-section">
         <div class="panel-title">Catalog <span class="spacer"></span><span data-list-count>—</span></div>
         <div data-list></div>
       </div>
@@ -1438,6 +1464,14 @@ export class StudioUI {
     this.leftContent.querySelector<HTMLElement>('[data-import-model]')?.addEventListener('click', () => this.modelInput.click());
     this.leftContent.querySelectorAll<HTMLElement>('[data-imported]').forEach((row) => {
       row.addEventListener('click', () => this.selectImported(row.dataset.imported ?? ''));
+    });
+    this.leftContent.querySelectorAll<HTMLElement>('[data-preset]').forEach((row) => {
+      const key = row.dataset.preset ?? '';
+      row.addEventListener('click', () => this.selectPreset(key));
+      row.addEventListener('dblclick', () => {
+        this.selectPreset(key);
+        this.placeActiveAtFocus();
+      });
     });
     this.renderList();
   }
@@ -1899,7 +1933,7 @@ export class StudioUI {
           <div class="property">
             <label>AI behavior</label>
             <select class="input" data-entity-behavior aria-label="AI behavior">
-              ${BEHAVIORS.map((behavior) => `<option value="${behavior}" ${entity.behavior === behavior ? 'selected' : ''}>${behavior}</option>`).join('')}
+              ${BEHAVIORS.map((behavior) => `<option value="${behavior}" ${entity.behavior === behavior ? 'selected' : ''}>${escapeHtml(AI_BEHAVIOR_LABELS[behavior])}</option>`).join('')}
             </select>
           </div>
           <div class="property">
@@ -1912,7 +1946,7 @@ export class StudioUI {
           <div class="studio-stat-grid">
             <div class="studio-stat"><b>${Math.ceil(entity.health)} / ${entity.maxHealth}</b><span>health</span></div>
             <div class="studio-stat"><b>${entity.def.damage}</b><span>damage</span></div>
-            <div class="studio-stat"><b>${entity.def.behavior}</b><span>behavior</span></div>
+            <div class="studio-stat"><b title="${escapeHtml(AI_BEHAVIOR_LABELS[entity.behavior] ?? entity.behavior)}">${escapeHtml((AI_BEHAVIOR_LABELS[entity.behavior] ?? entity.behavior).split(' — ')[0])}</b><span>behavior</span></div>
             <div class="studio-stat"><b>${entity.boss ? 'Yes' : 'No'}</b><span>boss</span></div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:8px">

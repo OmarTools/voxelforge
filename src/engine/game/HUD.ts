@@ -45,6 +45,9 @@ export class HUD {
   private objectiveSignature = '';
   private waveBanner: HTMLDivElement;
   private waveTimer?: number;
+  private mountBanner: HTMLDivElement;
+  private mountLabelEl: HTMLElement;
+  private mountHintEl: HTMLElement;
   private toastStack: HTMLDivElement;
   private debug: HTMLDivElement;
   private bossBar: HTMLDivElement;
@@ -122,6 +125,14 @@ export class HUD {
         <div class="big"></div>
         <div class="sub"></div>
       </div>
+      <div class="mount-banner hidden">
+        <span class="mount-glyph" aria-hidden="true">⌁</span>
+        <div class="mount-text">
+          <b class="mount-label"></b>
+          <span class="mount-hint"></span>
+        </div>
+        <span class="kbd">R</span>
+      </div>
       <div style="position:absolute;top:64px;left:50%;transform:translateX(-50%);width:min(440px,60vw);display:none;pointer-events:none" class="boss-wrap">
         <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:#ffb3a6;text-shadow:0 1px 3px #000;margin-bottom:3px">
           <span class="boss-name"></span><span class="boss-hp"></span>
@@ -176,7 +187,7 @@ export class HUD {
       </div>
       <div class="hud-hints">
         <span class="kbd">WASD</span> move <span class="kbd">Space</span> jump <span class="kbd">Shift</span> sprint<br/>
-        <span class="kbd">E</span> inventory <span class="kbd">B</span> studio <span class="kbd">F5</span> camera <span class="kbd">F6</span> vehicle
+        <span class="kbd">E</span> inventory <span class="kbd">B</span> studio <span class="kbd">R</span> mount <span class="kbd">F5</span> camera <span class="kbd">F6</span> vehicle
       </div>
       <div class="hud-debug hidden"></div>
       <div class="toast-stack"></div>
@@ -203,6 +214,9 @@ export class HUD {
     this.vitals = this.el.querySelector('.vitals') as HTMLDivElement;
     this.hotbar = this.el.querySelector('.hotbar') as HTMLDivElement;
     this.waveBanner = this.el.querySelector('.wave-banner') as HTMLDivElement;
+    this.mountBanner = this.el.querySelector('.mount-banner') as HTMLDivElement;
+    this.mountLabelEl = this.el.querySelector('.mount-label') as HTMLElement;
+    this.mountHintEl = this.el.querySelector('.mount-hint') as HTMLElement;
     this.toastStack = this.el.querySelector('.toast-stack') as HTMLDivElement;
     this.debug = this.el.querySelector('.hud-debug') as HTMLDivElement;
     this.bossBar = this.el.querySelector('.boss-wrap') as HTMLDivElement;
@@ -305,6 +319,18 @@ export class HUD {
     this.waveBanner.style.animation = '';
     if (this.waveTimer) window.clearTimeout(this.waveTimer);
     this.waveTimer = window.setTimeout(() => this.waveBanner.classList.add('hidden'), duration * 1000);
+  }
+
+  /** Persistent "Riding: …" strip; pass null to hide it. */
+  setMount(label: string | null, hint = 'R dismount'): void {
+    if (!this.mountBanner) return;
+    if (!label) {
+      this.mountBanner.classList.add('hidden');
+      return;
+    }
+    this.mountLabelEl.textContent = label;
+    this.mountHintEl.textContent = hint;
+    this.mountBanner.classList.remove('hidden');
   }
 
   setObjectives(objectives: ObjectiveState[]): void {

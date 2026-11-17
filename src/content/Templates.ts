@@ -670,13 +670,15 @@ onEvent('respawn', () => say('Back on the grid. Go again.', 'info'));
     spawnYaw: 0,
     cameraMode: 'third',
     spawns: [
-      { entity: 'human:captain_steel', offset: [0, 0, 30], name: 'Captain Reyes', id: 'reyes', dialogue: 'You made it. Varga has the courtyard locked down and the helipad is his escape route. Push through and end this.' },
+      { entity: 'human:captain_steel', offset: [0, 0, 30], name: 'Captain Reyes', id: 'reyes', dialogue: 'You made it. Varga has the courtyard locked down and the helipad is his escape route. My charger is by the gate if you want to ride in - press R beside it. Push through and end this.' },
       { entity: 'human:soldier_rifle', offset: [-14, 0, 16], count: 2, spread: 4, name: 'Ironhold Rifleman' },
       { entity: 'human:soldier_rifle', offset: [12, 0, 8], count: 2, spread: 4, name: 'Ironhold Rifleman' },
       { entity: 'human:soldier_rifle', offset: [-17, 0, -12], count: 2, spread: 3, name: 'Ironhold Rifleman' },
       { entity: 'human:soldier_heavy', offset: [8, 0, -8], count: 2, spread: 4, name: 'Ironhold Breacher' },
       { entity: 'human:soldier_heavy', offset: [-13, 0, -18], name: 'Breacher Sergeant' },
       { entity: 'human:commander_iron', offset: [0, 0, -16], name: 'Colonel Varga', boss: true },
+      // A rideable horse by the gate shows the mount preset end to end.
+      { entity: 'creature:mount_horse', offset: [3, 0, 27], name: 'Ironhold Charger' },
     ],
     objectives: [
       { id: 'reyes', title: 'Report to Captain Reyes', kind: 'talk', target: 'reyes', count: 1, description: 'Your ally is waiting outside the south gate.' },

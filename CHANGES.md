@@ -20,6 +20,18 @@
   gameplay block and the block inspector lists the full trait set. Parkour Spire was
   rebuilt with real pads (3 bounce pads, 2 checkpoint pads and a base save pad) and gains a
   `pad_gauntlet` prefab; its old invisible radius checkpoints were removed.
+- **Behavior presets and mounts** (`engine/entities/EntityManager.ts`,
+  `content/EntityTypes.ts`, `engine/game/Game.ts`, `engine/game/StudioUI.ts`,
+  `engine/game/HUD.ts`): four new authorable archetypes — **Turret** (stationary auto-aim,
+  no pathing), **Hopper** (telegraphed arcing leaps with contact damage), **Boss**
+  (chase → scale-pulse wind-up → leap → three-bolt fireball volley) and **Mount**
+  (press R beside it to ride; ground mounts steer with WASD and gallop with Shift, air
+  mounts climb with Space and dive with Shift). They reuse existing rigs (sentry bot,
+  slime, stone golem, horse, ember dragon), so no assets were replaced. The studio Assets
+  tab gains a **Behavior archetypes** list and the entity inspector shows readable
+  behavior names instead of raw keys. A "Riding …" HUD strip lists the controls, and
+  Ironhold Siege now parks an **Ironhold Charger** by the south gate. Existing entity AI
+  is unchanged.
 - **Real lighting engine** (`src/engine/world/Lighting.ts`). Sky light and block light
   flood-fill across chunk borders and update incrementally when blocks are placed or
   broken. Blocks' `light` values (torch, lantern, glowstone, lava, crystal, towers…) were

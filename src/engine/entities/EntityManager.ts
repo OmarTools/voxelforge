@@ -140,6 +140,16 @@ export class GameEntity {
   removeTimer = 0;
   wanderTimer = Math.random() * 3;
   wanderAngle = Math.random() * Math.PI * 2;
+  /** Set while a player is riding this entity; AI and physics are then driven by Game. */
+  mounted = false;
+  /** Boss cycle: chase → wind-up → leap → bolt volley → chase. */
+  bossPhase: 'chase' | 'windup' | 'leap' | 'recover' = 'chase';
+  phaseTimer = 0;
+  private hopState: 'rest' | 'wind' | 'air' = 'rest';
+  private hopTimer = 0;
+  private volley = 0;
+  private volleyTimer = 0;
+  private baseScale = 1;
   private currentBase = '';
   private fuse = 0;
   private exploded = false;
@@ -158,6 +168,7 @@ export class GameEntity {
     this.behavior = opts.behavior ?? def.behavior;
     this.boss = opts.boss ?? !!def.boss;
     const scale = opts.scale ?? def.scale;
+    this.baseScale = scale;
     const healthScale = opts.healthScale ?? 1;
     this.maxHealth = Math.max(1, Math.round(def.health * scale * healthScale));
     this.health = this.maxHealth;
@@ -193,7 +204,9 @@ export class GameEntity {
   }
 
   get isHostile(): boolean {
-    return this.def.class === 'monster' || this.def.hostileToPlayer === true || this.behavior === 'hostile' || this.behavior === 'ranged' || this.behavior === 'exploder';
+    return this.def.class === 'monster' || this.def.hostileToPlayer === true
+      || this.behavior === 'hostile' || this.behavior === 'ranged' || this.behavior === 'exploder'
+      || this.behavior === 'turret' || this.behavior === 'hopper' || this.behavior === 'boss';
   }
 
   get isNpc(): boolean {
@@ -396,6 +409,15 @@ export class GameEntity {
       return;
     }
 
+    if (this.mounted) {
+      // Game.rideStep already moved us this frame; just sync the rig.
+      this.root.position.copy(this.position);
+      this.root.rotation.y = this.yaw;
+      this.setState(Math.hypot(this.velocity.x, this.velocity.z) > 0.4 ? 'walk' : 'idle');
+      this.instance.update(dt);
+      return;
+    }
+
     if (!this.alive) {
       this.deathTimer += dt;
       this.instance.update(dt);
@@ -417,6 +439,8 @@ export class GameEntity {
     let desiredZ = 0;
     let speed = this.def.speed * (this.aggro ? 1.12 : 0.6);
     let moving = false;
+    // Leap arcs set velocity once and must not be damped by the walk steering.
+    let preserveVelocity = false;
 
     if (this.moveOverride) {
       const dx = this.moveOverride.x - this.position.x;
@@ -496,6 +520,118 @@ export class GameEntity {
         desiredZ = player.position.z - this.position.z;
         moving = true;
       }
+    } else if (this.behavior === 'turret') {
+      // No pathing: face the player and fire from a fixed emplacement.
+      if (this.aggro && playerAlive) {
+        this.facing = Math.atan2(player.position.x - this.position.x, player.position.z - this.position.z);
+        if (dist <= this.def.attackRange && this.attackCooldown <= 0) {
+          this.attackCooldown = this.def.cooldown;
+          this.instance.play(this.instance.hasAnimation('cast') ? 'cast' : 'attack', { once: true, overlay: true });
+          this.manager.shoot(this, 'bolt');
+          this.manager.audio.play('shot', 1.3);
+        }
+      }
+    } else if (this.behavior === 'hopper') {
+      this.hopTimer = Math.max(0, this.hopTimer - dt);
+      if (this.aggro && playerAlive) {
+        this.facing = Math.atan2(player.position.x - this.position.x, player.position.z - this.position.z);
+        if (dist < 1.6 && this.attackCooldown <= 0) {
+          this.attackCooldown = this.def.cooldown;
+          this.instance.play('attack', { once: true, overlay: true });
+          const damage = Math.round(this.def.damage * (this.manager.difficultyScale ?? 1));
+          player.damage(damage, this.displayName);
+          this.manager.hooks.onDamagePlayer?.(damage, this);
+          this.manager.audio.play('hurt', 2);
+        }
+        if (this.hopState === 'rest' && this.onGround && this.hopTimer <= 0) {
+          this.hopState = 'wind';
+          this.hopTimer = 0.26;
+        }
+        if (this.hopState === 'wind') {
+          const t = Math.max(0, this.hopTimer / 0.26);
+          this.instance.root.scale.setScalar(this.baseScale * (1 - 0.16 * t));
+          if (this.hopTimer <= 0) {
+            const dirX = player.position.x - this.position.x;
+            const dirZ = player.position.z - this.position.z;
+            const len = Math.hypot(dirX, dirZ) || 1;
+            this.instance.root.scale.setScalar(this.baseScale);
+            this.velocity.y = 8.6;
+            this.velocity.x = (dirX / len) * Math.min(5.6, this.def.speed * 2);
+            this.velocity.z = (dirZ / len) * Math.min(5.6, this.def.speed * 2);
+            this.hopState = 'air';
+            this.hopTimer = 0.9 + Math.random() * 0.5;
+            preserveVelocity = true;
+            this.manager.audio.play('jump', 1.6);
+          }
+        } else if (this.hopState === 'air') {
+          preserveVelocity = true;
+          if (this.onGround) {
+            this.hopState = 'rest';
+            this.hopTimer = 0.8 + Math.random() * 0.5;
+          }
+        }
+      } else if (this.hopState !== 'air') {
+        this.hopState = 'rest';
+      }
+    } else if (this.behavior === 'boss') {
+      this.phaseTimer = Math.max(0, this.phaseTimer - dt);
+      this.volleyTimer = Math.max(0, this.volleyTimer - dt);
+      if (!this.aggro || !playerAlive) {
+        this.bossPhase = 'chase';
+        this.phaseTimer = 0;
+        this.instance.root.scale.setScalar(this.baseScale);
+      } else {
+        const towardX = player.position.x - this.position.x;
+        const towardZ = player.position.z - this.position.z;
+        this.facing = Math.atan2(towardX, towardZ);
+        if (this.bossPhase === 'chase') {
+          if (dist > 6.5) {
+            desiredX = towardX;
+            desiredZ = towardZ;
+            moving = true;
+          } else if (this.phaseTimer <= 0) {
+            this.bossPhase = 'windup';
+            this.phaseTimer = 0.6;
+            this.instance.play(this.instance.hasAnimation('cast') ? 'cast' : 'attack', { once: true, overlay: true });
+            this.manager.audio.play('bow', 2);
+          }
+        } else if (this.bossPhase === 'windup') {
+          const t = 1 - this.phaseTimer / 0.6;
+          this.instance.root.scale.setScalar(this.baseScale * (1 + Math.sin(t * Math.PI) * 0.12));
+          if (this.phaseTimer <= 0) {
+            const len = Math.hypot(towardX, towardZ) || 1;
+            this.instance.root.scale.setScalar(this.baseScale);
+            this.bossPhase = 'leap';
+            this.phaseTimer = 2.2;
+            this.velocity.y = 8.4;
+            this.velocity.x = (towardX / len) * Math.min(6.2, this.def.speed * 2.4);
+            this.velocity.z = (towardZ / len) * Math.min(6.2, this.def.speed * 2.4);
+            preserveVelocity = true;
+            this.manager.audio.play('jump', 1.2);
+          }
+        } else if (this.bossPhase === 'leap') {
+          preserveVelocity = true;
+          if (this.onGround && this.phaseTimer < 1.8) {
+            this.bossPhase = 'recover';
+            this.phaseTimer = 1.5;
+            this.volley = 3;
+            this.volleyTimer = 0.28;
+          }
+        } else {
+          if (this.phaseTimer <= 0) {
+            this.bossPhase = 'chase';
+            this.phaseTimer = 1.1;
+          } else if (this.volley > 0 && this.volleyTimer <= 0) {
+            this.volley -= 1;
+            this.volleyTimer = 0.26;
+            this.instance.play('attack', { once: true, overlay: true });
+            this.manager.shoot(this, 'fireball');
+            this.manager.audio.play('shot', 1.2);
+          }
+        }
+      }
+    } else if (this.behavior === 'mount') {
+      // Idle until ridden; no wandering, no aggro.
     } else if (this.behavior === 'hostile' || this.behavior === 'ranged' || this.behavior === 'guard') {
       if (this.aggro && playerAlive) {
         const attackRange = this.def.attackRange;
@@ -575,7 +711,9 @@ export class GameEntity {
       const len = Math.hypot(desiredX, desiredZ) || 1;
       this.facing = Math.atan2(desiredX / len, desiredZ / len);
     }
-    if (moving) {
+    if (preserveVelocity) {
+      // Keep the arc velocity; physics() still applies gravity.
+    } else if (moving) {
       const len = Math.hypot(desiredX, desiredZ) || 1;
       this.velocity.x = (desiredX / len) * speed;
       this.velocity.z = (desiredZ / len) * speed;
@@ -602,6 +740,47 @@ export class GameEntity {
       else this.setState('idle');
     }
     this.instance.update(dt);
+  }
+
+  /**
+   * Drive a rideable entity from player input. Ground mounts use the normal
+   * entity physics (gravity, steps, collision); air mounts fly freely and are
+   * clamped above the terrain.
+   */
+  rideStep(dt: number, control: { forward: number; strafe: number; up: number; yaw: number; sprint: boolean }) {
+    const air = this.def.mount === 'air';
+    const speed = this.def.speed * (control.sprint && !air ? 1.35 : 1);
+    const fx = -Math.sin(control.yaw);
+    const fz = -Math.cos(control.yaw);
+    const rx = -fz;
+    const rz = fx;
+    let dx = fx * control.forward + rx * control.strafe;
+    let dz = fz * control.forward + rz * control.strafe;
+    const len = Math.hypot(dx, dz);
+    if (len > 0.001) {
+      dx /= len;
+      dz /= len;
+    }
+    this.velocity.x = dx * speed;
+    this.velocity.z = dz * speed;
+
+    if (air) {
+      this.velocity.y = 0;
+      this.onGround = false;
+      this.position.x += this.velocity.x * dt;
+      this.position.z += this.velocity.z * dt;
+      this.position.y += control.up * speed * 0.62 * dt;
+      const ground = this.manager.world.getNearestGround(this.position.x, this.position.z, Math.ceil(this.position.y + 2));
+      if (ground >= 0 && this.position.y < ground + 0.65) this.position.y = ground + 0.65;
+    } else {
+      this.physics(dt);
+    }
+
+    if (len > 0.001) this.yaw = Math.atan2(dx, dz);
+    this.facing = this.yaw;
+    this.root.position.copy(this.position);
+    this.root.rotation.y = this.yaw;
+    this.setState(len > 0.001 ? 'walk' : 'idle');
   }
 
   hurt(amount: number, source?: GameEntity | PlayerHandle, knockback = 1): boolean {
@@ -712,10 +891,12 @@ export class EntityManager {
       console.warn(`Unknown entity ${key}`);
       return null;
     }
-    let model = this.loaded.get(key);
+    // Presets reuse an existing rig, so load and cache by the source asset.
+    const assetKey = def.assetKey ?? key;
+    let model = this.loaded.get(assetKey);
     if (!model) {
-      model = loadBlockbenchModel(buildAssetModel(key), { name: def.name });
-      this.loaded.set(key, model);
+      model = loadBlockbenchModel(buildAssetModel(assetKey), { name: def.name });
+      this.loaded.set(assetKey, model);
     }
     const pos = position.clone();
     if (!opts.exactY && !def.flying && !def.aquatic) {

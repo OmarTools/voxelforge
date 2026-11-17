@@ -97,6 +97,8 @@ export class Player implements PlayerHandle {
   vehicleMode = false;
   vehicleStyle: 'kart' | 'car' = 'kart';
   vehicleSpeed = 0;
+  /** True while riding an entity mount; physics is suspended and Game sets the seat position. */
+  riding = false;
   inWater = false;
   underwater = false;
   inLava = false;
@@ -544,6 +546,15 @@ export class Player implements PlayerHandle {
   update(dt: number, input: Input, opts: { paused: boolean } = { paused: false }): void {
     if (!this.alive) {
       this.velocity.set(0, 0, 0);
+      this.updateCameraTransform(dt);
+      return;
+    }
+    if (this.riding) {
+      // Position and facing are driven by the mount; keep the camera live.
+      this.velocity.set(0, 0, 0);
+      this.fallDistance = 0;
+      this.onGround = true;
+      this.lastY = this.position.y;
       this.updateCameraTransform(dt);
       return;
     }

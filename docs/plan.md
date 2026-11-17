@@ -64,16 +64,26 @@ templates and saves are unchanged; block ids stay stable.
 ## 3. Behavior presets + mounts
 Four new enemy archetypes and a generic rideable vehicle.
 
-- [ ] `turret`: stationary, auto-aims at the player in range, fires on a cooldown, can be
+- [x] `turret`: stationary, auto-aims at the player in range, fires on a cooldown, can be
       destroyed; no pathing.
-- [ ] `hopper`: hops toward the player in arcs with contact damage, telegraphs each hop.
-- [ ] `boss`: chase → leap → ranged bolt cycle with a visible wind-up between phases.
-- [ ] `vehicle_mount`: press R nearby to mount, R again to dismount; ground vehicles follow
+- [x] `hopper`: hops toward the player in arcs with contact damage, telegraphs each hop.
+- [x] `boss`: chase → leap → ranged bolt cycle with a visible wind-up between phases.
+- [x] `vehicle_mount`: press R nearby to mount, R again to dismount; ground vehicles follow
       player input, air vehicles gain Space/Shift vertical flight; the camera lifts and the
       HUD shows a "Riding: …" banner.
-- [ ] Behavior presets surfaced in the studio entity inspector with readable labels
+- [x] Behavior presets surfaced in the studio entity inspector with readable labels
       (Turret, Hopper, Boss, Mount) instead of raw keys.
-- [ ] One template (airship or siege) uses a mount end-to-end.
+- [x] One template (airship or siege) uses a mount end-to-end.
+
+Notes: the four archetypes are entity presets that reuse existing rigs — Sentry Turret
+(robot sentinel), Leaping Slime, Siege Colossus (stone golem) and the Trail Horse / Ember
+Glider mounts — so no new models were needed and old assets are untouched. They are
+spawnable from templates and scripts and appear in a new **Behavior archetypes** list in
+the studio Assets tab. The mount seat and camera are handled by `Game` (`toggleMount`,
+`mountEntity`, `dismount`), the entity drives its own ground/air physics through
+`GameEntity.rideStep`, and the HUD shows a "Riding …" strip with the matching controls.
+Ironhold Siege places an Ironhold Charger beside the south gate and Captain Reyes points
+at it.
 
 Acceptance: all four behaviors are authorable from the studio, survive save/load, and do
 not change the default behavior of existing entities.
