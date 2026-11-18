@@ -3267,6 +3267,24 @@ export class Game {
     }
   }
 
+  /**
+   * Upsert a model asset produced by the model workbench. Saved models live in
+   * `studioAssets`, so they are serialized with the project and can be placed
+   * like any imported `.bbmodel`.
+   */
+  studioSaveModel(asset: StudioAsset): void {
+    const existing = this.studioAssetMap.get(asset.key);
+    if (existing) {
+      existing.name = asset.name;
+      existing.source = asset.source;
+    } else {
+      const entry: StudioAsset = { key: asset.key, name: asset.name, source: asset.source };
+      this.studioAssets.push(entry);
+      this.studioAssetMap.set(entry.key, entry);
+    }
+    this.studio?.workbench?.refreshLibrary();
+  }
+
   studioExportProp(prop: StudioProp): void {
     try {
       const raw = prop.source ?? (prop.assetKey ? buildAssetModel(prop.assetKey) : null);

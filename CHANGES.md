@@ -32,6 +32,17 @@
   behavior names instead of raw keys. A "Riding …" HUD strip lists the controls, and
   Ironhold Siege now parks an **Ironhold Charger** by the south gate. Existing entity AI
   is unchanged.
+- **Model workbench** (`engine/game/ModelWorkbench.ts`,
+  `engine/blockbench/BBModelEdit.ts`, `engine/blockbench/BBModelLoader.ts`,
+  `engine/game/StudioUI.ts`, `style.css`): the studio's new **Models** tab opens a
+  Blockbench-style editor over the viewport. It keeps models in native `.bbmodel` JSON,
+  with a library of saved/imported models plus every built-in rig, a bone → cube outliner,
+  live from/to/origin/rotation/inflate/visibility editing, add/duplicate/delete, a clip
+  list with playback and scrubbing, and a 1:1 pixel texture painter that repaints the
+  turntable live. Models save into the project as `model:*` assets, place as props, survive
+  save/load, and export as `.bbmodel`; the loader now honors bone and cube visibility.
+  Blank rigs start with a paintable 32×32 checker texture. Round-trip coverage lives in
+  `tests/bbmodel.test.ts`.
 - **Real lighting engine** (`src/engine/world/Lighting.ts`). Sky light and block light
   flood-fill across chunk borders and update incrementally when blocks are placed or
   broken. Blocks' `light` values (torch, lantern, glowstone, lava, crystal, towers…) were

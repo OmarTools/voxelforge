@@ -19,6 +19,7 @@ import type { GameEntity } from '../entities/EntityManager';
 import { AI_BEHAVIOR_LABELS, ENTITY_PRESETS, entityDef, type AIBehavior } from '../../content/EntityTypes';
 import type { WeatherKind } from '../render/Sky';
 import type { WorldRules } from '../../content/Templates';
+import { ModelWorkbench } from './ModelWorkbench';
 
 const TOOL_ORDER: StudioTool[] = ['select', 'paint', 'erase', 'prefab', 'prop', 'entity', 'pan'];
 
@@ -80,6 +81,7 @@ type DragMode = 'orbit' | 'pan';
  */
 export class StudioUI {
   readonly el: HTMLDivElement;
+  readonly workbench: ModelWorkbench;
   private game: Game;
 
   private view: HTMLElement;
@@ -111,7 +113,7 @@ export class StudioUI {
   private ghostEdges: THREE.LineSegments;
 
   private openState = false;
-  private tab: 'assets' | 'blocks' | 'prefabs' | 'world' = 'assets';
+  private tab: 'assets' | 'blocks' | 'prefabs' | 'models' | 'world' = 'assets';
   private rightTab: 'inspector' | 'scene' = 'inspector';
   private tool: StudioTool = 'select';
   private paintMode: 'place' | 'replace' = 'place';
@@ -195,6 +197,7 @@ export class StudioUI {
             <button class="panel-tab active" data-left-tab="assets">Assets</button>
             <button class="panel-tab" data-left-tab="blocks">Blocks</button>
             <button class="panel-tab" data-left-tab="prefabs">Prefabs</button>
+            <button class="panel-tab" data-left-tab="models">Models</button>
             <button class="panel-tab" data-left-tab="world">World</button>
           </div>
           <div class="panel-content" data-left-content></div>
@@ -224,6 +227,11 @@ export class StudioUI {
       <button class="zen-pill hidden" data-zen-pill type="button">Show studio dock <kbd>H</kbd></button>
     `;
     root.appendChild(this.el);
+
+    this.workbench = new ModelWorkbench(game, this.el, {
+      onClose: () => this.setTab('assets'),
+      onPlace: () => this.setTab('assets'),
+    });
 
     this.view = this.must('[data-view]');
     this.toolStrip = this.must('[data-tool-strip]');
@@ -273,6 +281,15 @@ export class StudioUI {
     this.zenMode = on;
     this.el.classList.toggle('zen', on);
     this.zenPill.classList.toggle('hidden', !on);
+    if (on) {
+      this.workbench.close();
+      if (this.tab === 'models') {
+        this.tab = 'assets';
+        this.leftTabs.querySelectorAll<HTMLElement>('[data-left-tab]').forEach((button) => {
+          button.classList.toggle('active', button.dataset.leftTab === 'assets');
+        });
+      }
+    }
   }
 
   open(): void {
@@ -294,11 +311,19 @@ export class StudioUI {
     this.updateStatus();
     this.updateToolUi();
     this.updateSelectionHelper();
+    if (this.tab === 'models') this.workbench.open();
   }
 
   close(): void {
     if (!this.openState) return;
     this.openState = false;
+    this.workbench.close();
+    if (this.tab === 'models') {
+      this.tab = 'assets';
+      this.leftTabs.querySelectorAll<HTMLElement>('[data-left-tab]').forEach((button) => {
+        button.classList.toggle('active', button.dataset.leftTab === 'assets');
+      });
+    }
     this.el.classList.add('hidden');
     this.setZen(false);
     this.painting = false;
@@ -653,6 +678,7 @@ export class StudioUI {
 
   private onKeyDown = (event: KeyboardEvent): void => {
     if (!this.openState) return;
+    if (this.workbench.isOpen) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       return;
@@ -1161,6 +1187,12 @@ export class StudioUI {
     this.leftTabs.querySelectorAll<HTMLElement>('[data-left-tab]').forEach((button) => {
       button.classList.toggle('active', button.dataset.leftTab === tab);
     });
+    if (tab === 'models') {
+      if (this.zenMode) this.setZen(false);
+      this.workbench.open();
+      return;
+    }
+    this.workbench.close();
     if (rebuild) this.renderLeft();
   }
 
@@ -1391,7 +1423,18 @@ export class StudioUI {
     if (this.tab === 'assets') this.renderAssetsTab();
     else if (this.tab === 'blocks') this.renderBlocksTab();
     else if (this.tab === 'prefabs') this.renderPrefabsTab();
+    else if (this.tab === 'models') this.renderModelsTab();
     else this.renderWorldTab();
+  }
+
+  private renderModelsTab(): void {
+    this.leftContent.innerHTML = `
+      <div class="panel-section">
+        <div class="panel-title">Model workbench</div>
+        <div class="muted tiny mb-paint-hint">Build a rig from cubes and bones, paint its texture, add a clip and place it in the world.</div>
+        <button class="btn primary small" data-open-workbench type="button">Open workbench</button>
+      </div>`;
+    this.leftContent.querySelector('[data-open-workbench]')?.addEventListener('click', () => this.workbench.open());
   }
 
   private renderAssetsTab(): void {

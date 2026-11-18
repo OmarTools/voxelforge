@@ -159,6 +159,7 @@ function addElement(
     mesh.name = element.name ?? 'cube';
     mesh.castShadow = false;
     mesh.receiveShadow = false;
+    mesh.visible = element.visibility !== false;
     targetParent.add(mesh);
   }
   void pivotGroup;
@@ -179,6 +180,7 @@ function buildBone(
   const origin = bone.origin ?? [0, 0, 0];
   const group = new THREE.Group();
   group.name = bone.name;
+  group.visible = bone.visibility !== false;
   group.position.set(origin[0] - parentOrigin[0], origin[1] - parentOrigin[1], origin[2] - parentOrigin[2]);
   const rot = bone.rotation ?? [0, 0, 0];
   group.rotation.order = 'ZYX';

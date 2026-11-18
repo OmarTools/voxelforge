@@ -50,6 +50,8 @@ export interface BBKeyframeDataPoint {
 
 export interface BBKeyframe {
   channel?: string;
+  /** Absolute time in seconds; newer Blockbench files keep it on the keyframe. */
+  time?: number;
   data_points?: BBKeyframeDataPoint[];
   interpolation?: string;
 }
@@ -186,7 +188,12 @@ export function parseAnimations(model: BBModel): ParsedAnimation[] {
       if (fromKeyframes.length) {
         for (const kf of fromKeyframes) {
           if (!kf.channel) continue;
-          const vals = parseChannelValue({ keyframes: [kf] });
+          const time = Number(kf.time ?? 0);
+          const points = (kf.data_points ?? []).map((p) => ({
+            ...p,
+            timeline: p.timeline ?? time,
+          }));
+          const vals = parseChannelValue({ keyframes: [{ ...kf, data_points: points }] });
           if (kf.channel === 'rotation') (channel.rotation ??= []).push(...vals);
           else if (kf.channel === 'position') (channel.position ??= []).push(...vals);
           else if (kf.channel === 'scale') (channel.scale ??= []).push(...vals);

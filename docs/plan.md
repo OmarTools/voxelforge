@@ -92,19 +92,28 @@ not change the default behavior of existing entities.
 The only headline feature the external project has that we do not: editing models in the
 browser instead of importing finished `.bbmodel` files.
 
-- [ ] `exportBBModel` serializer + `createBlankModel` seed (round-trip a model through
+- [x] `exportBBModel` serializer + `createBlankModel` seed (round-trip a model through
       load → edit → save without losing bones, UVs or clips).
-- [ ] **Model tab** in the studio: model library (built-ins, imports, blanks) and an
+- [x] **Model tab** in the studio: model library (built-ins, imports, blanks) and an
       isolated turntable preview with orbit controls.
-- [ ] **Outliner**: bone → cube tree with dimensions and selection.
-- [ ] **Cube inspector**: from/to, rotation, origin, visibility, add / duplicate / delete,
+- [x] **Outliner**: bone → cube tree with dimensions and selection.
+- [x] **Cube inspector**: from/to, rotation, origin, visibility, add / duplicate / delete,
       with the preview rebuilding live.
-- [ ] **Animation clips**: list clips, play/pause, scrub; "add clip" starts from the rig's
+- [x] **Animation clips**: list clips, play/pause, scrub; "add clip" starts from the rig's
       first bone with a simple keyframe pair.
-- [ ] **Pixel texture painter**: paint on the model's texture at 1:1 pixels, repaint the
+- [x] **Pixel texture painter**: paint on the model's texture at 1:1 pixels, repaint the
       mesh live, debounce the rebuild, and keep the source as a data URL.
-- [ ] Save into the project's custom models so the model can be placed as a prop and
+- [x] Save into the project's custom models so the model can be placed as a prop and
       exported like any import.
+
+Notes: the document stays in Blockbench's native `.bbmodel` JSON shape end to end
+(`BBModelEdit.ts`), so load → edit → save never passes through a lossy intermediate.
+The workbench runs its own small Three.js turntable with orbit and click-to-select, and
+debounces rebuilds while number fields or the painter are being dragged. Blank rigs use an
+embedded 32×32 PNG checker texture, which keeps `createBlankModel` DOM-free and testable.
+"Add clip" seeds the rig's first bone with a 0 → 12° → 0 rotation, and the loader now
+honors bone and cube `visibility`. Saved models become `model:*` studio assets, survive
+project save/load, and can be placed, re-imported or exported.
 
 Acceptance: create a blank rig, add a cube, paint it, add a clip, place it in the world,
 save and reload the project, and export a `.bbmodel` that opens in Blockbench.
