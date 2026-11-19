@@ -13,6 +13,7 @@ import { NetClient, resolveServerUrl } from './NetClient';
 import {
   sanitizeChat,
   type NetChatMessage,
+  type NetMemberInfo,
   type NetPlayerState,
   type NetWelcome,
   type NetWorld,
@@ -20,6 +21,39 @@ import {
 
 const NAME_KEY = 'voxelforge.net.name';
 const OP_TOKEN_KEY = 'voxelforge.net.optoken';
+const MEMBER_KEY = 'voxelforge.net.member';
+
+function newMemberToken(): string {
+  try {
+    const uuid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+    return `${uuid}-${Math.random().toString(16).slice(2)}`;
+  } catch {
+    return '';
+  }
+}
+
+function loadMemberToken(): string {
+  try {
+    const existing = localStorage.getItem(MEMBER_KEY) || '';
+    if (existing.length >= 16) return existing;
+    const token = newMemberToken();
+    if (token) localStorage.setItem(MEMBER_KEY, token);
+    return token;
+  } catch {
+    return '';
+  }
+}
+
+function saveMemberToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(MEMBER_KEY, token);
+    else localStorage.removeItem(MEMBER_KEY);
+  } catch {
+    /* private mode */
+  }
+}
 
 /** Server URL from the query string, then the build-time environment. */
 export function configuredServerUrl(): string {
@@ -84,6 +118,7 @@ export class MultiplayerRuntime {
 
   private game: Game;
   private name = loadName();
+  private memberToken = loadMemberToken();
   private attached = false;
   private room: NetWelcome['room'] | null = null;
   private selfId = '';
@@ -106,6 +141,12 @@ export class MultiplayerRuntime {
   private rafId = 0;
   private inputTimer = 0;
   private metaTimer = 0;
+  private pendingQueue = false;
+  private queuePosition = 0;
+  private lastQueueToast = 0;
+  private membersOverlay?: HTMLDivElement;
+  private memberRows: NetMemberInfo[] = [];
+  private memberInfo = { capacity: 0, queue: 0, locked: false, private: false };
 
   constructor(game: Game, serverUrl: string) {
     this.game = game;
@@ -175,10 +216,20 @@ export class MultiplayerRuntime {
       onOp: (op) => {
         this.isOp = op;
         this.renderRoster();
+        this.renderIdentity();
+        this.updateMemberButton();
+        if (!op) this.closeMembersOverlay();
         if (this.lobbyEl) {
           this.setLobbyStatus(op ? 'Operator mode enabled. Type /help in chat.' : 'Operator rights removed.', op ? 'good' : 'info');
         }
         if (this.attached) this.game.toast(op ? 'Operator mode enabled.' : 'Operator rights removed.', op ? 'good' : 'info');
+      },
+      onQueued: (position, size, capacity) => this.handleQueue('queued', position, size, capacity),
+      onQueueUpdate: (position, size, capacity) => this.handleQueue('update', position, size, capacity),
+      onMemberList: (members, info) => {
+        this.memberRows = members;
+        this.memberInfo = info;
+        this.renderMembersOverlay();
       },
       onRoomClosed: (reason) => {
         if (!this.attached) return;
@@ -190,6 +241,12 @@ export class MultiplayerRuntime {
           saveOpToken('');
           this.isOp = false;
           this.renderRoster();
+          this.updateMemberButton();
+        }
+        if (code === 'queue_expired' || code === 'not_allowlisted' || code === 'bad_password') {
+          this.pendingQueue = false;
+          this.queuePosition = 0;
+          this.syncQueueButton();
         }
         if (this.lobbyEl) this.setLobbyStatus(message, 'bad');
         else if (this.attached) this.game.toast(message, 'warn');
@@ -242,11 +299,17 @@ export class MultiplayerRuntime {
               <span class="mono">${escapeHtml(this.url)}</span>
             </div>
           </div>
+          <div class="net-identity-row">
+            <span class="net-identity-chip" data-net-identity-chip>Member</span>
+            <span class="muted tiny" data-net-identity-note>Durable identity saved in this browser.</span>
+            <button class="btn ghost small" data-net-identity-toggle type="button">Continue as guest</button>
+          </div>
           <div data-net-body>
             <div class="net-empty">Connecting to ${escapeHtml(this.url)}…</div>
           </div>
           <div class="net-lobby-foot">
             <span data-net-status>Connecting…</span>
+            <button class="btn ghost small hidden" data-net-queue-cancel type="button">Leave queue</button>
             <span class="muted tiny">Protocol 1 · JSON transport · optional, never required</span>
           </div>
         </div>
@@ -282,8 +345,17 @@ export class MultiplayerRuntime {
         void this.prepareLobby();
         return;
       }
+      if (target.closest('[data-net-queue-cancel]')) {
+        this.cancelQueue();
+        return;
+      }
       if (target.closest('[data-net-op-signin]')) {
         this.promptOpToken();
+        return;
+      }
+      if (target.closest('[data-net-identity-toggle]')) {
+        void this.toggleGuest();
+        return;
       }
     });
     overlay.addEventListener('keydown', (event) => {
@@ -309,16 +381,18 @@ export class MultiplayerRuntime {
     const overlay = this.lobbyEl;
     if (!overlay) return;
     try {
-      await this.client.connect(this.readName());
+      await this.client.connect(this.readName(), this.memberToken);
       await this.client.refreshInfo();
     } catch (error) {
       if (this.lobbyEl !== overlay) return;
       this.renderLobbyBody();
+      this.renderIdentity();
       this.setLobbyStatus(error instanceof Error ? error.message : 'Could not reach the multiplayer server.', 'bad');
       return;
     }
     if (this.lobbyEl !== overlay) return;
     this.renderLobbyBody();
+    this.renderIdentity();
     this.setLobbyStatus(this.lobbyReadyText(), 'info');
     const token = loadOpToken();
     if (token && this.client.adminAllowed) this.client.claimOp(token);
@@ -327,10 +401,41 @@ export class MultiplayerRuntime {
     else (overlay.querySelector('[data-net-name]') as HTMLInputElement | null)?.focus();
   }
 
+  private renderIdentity(): void {
+    const chip = this.lobbyEl?.querySelector('[data-net-identity-chip]') as HTMLElement | null;
+    const note = this.lobbyEl?.querySelector('[data-net-identity-note]') as HTMLElement | null;
+    const toggle = this.lobbyEl?.querySelector('[data-net-identity-toggle]') as HTMLButtonElement | null;
+    if (!chip || !note || !toggle) return;
+    if (this.memberToken) {
+      const id = this.client.member.id;
+      const op = this.isOp || this.client.member.op;
+      chip.textContent = op ? 'Operator' : 'Member';
+      chip.className = `net-identity-chip${op ? ' op' : ''}`;
+      note.textContent = id ? `Durable identity ${id.slice(0, 8)} · saved in this browser.` : 'Durable identity saved in this browser.';
+      toggle.textContent = 'Continue as guest';
+    } else {
+      chip.textContent = 'Guest';
+      chip.className = 'net-identity-chip guest';
+      note.textContent = 'Anonymous session — no durable identity.';
+      toggle.textContent = 'Create member identity';
+    }
+  }
+
+  private async toggleGuest(): Promise<void> {
+    const wasMember = !!this.memberToken;
+    this.memberToken = wasMember ? '' : loadMemberToken();
+    saveMemberToken(this.memberToken);
+    this.client.close();
+    this.setLobbyStatus(wasMember ? 'Continuing as a guest — no durable identity.' : 'Member identity created.', 'info');
+    await this.prepareLobby();
+  }
+
   private lobbyReadyText(): string {
     const modes = this.client.modes;
+    const capacity = this.client.openWorld?.capacity || this.client.capacity;
+    const capText = capacity ? ` · up to ${capacity} players` : '';
     if (modes.includes('open') && !modes.includes('rooms')) {
-      return 'Shared world · up to 8 players · saved on the server.';
+      return `Shared world${capText} · saved on the server.`;
     }
     if (modes.includes('open')) return 'Rooms and the shared world are both open.';
     return 'Ready. Rooms hold up to 8 players.';
@@ -394,7 +499,7 @@ export class MultiplayerRuntime {
               <p class="muted">One persistent world for everyone on this server. Blocks are saved on the server, not in this browser.</p>
               <div class="net-shared-meta">${
                 shared
-                  ? `${escapeHtml(shared.templateName)} · ${shared.edits} edits · ${shared.players} online`
+                  ? `${escapeHtml(shared.templateName)} · ${shared.edits} edits · ${shared.players}/${shared.capacity} online${shared.queue ? ` · ${shared.queue} queued` : ''}`
                   : 'Not created yet — the first player picks the template.'
               }</div>
               ${gated ? `<div class="net-shared-flags">${access.locked ? 'Password required' : ''}${access.locked && access.private ? ' · ' : ''}${access.private ? 'Allowlisted names only' : ''}</div>` : ''}
@@ -425,9 +530,49 @@ export class MultiplayerRuntime {
       window.removeEventListener('keydown', this.lobbyKeyHandler);
       this.lobbyKeyHandler = undefined;
     }
+    if (this.pendingQueue) {
+      this.pendingQueue = false;
+      this.queuePosition = 0;
+      this.client.cancelPendingJoin('Left the shared-world queue.');
+    }
     this.lobbyEl?.remove();
     this.lobbyEl = undefined;
     this.busy = false;
+  }
+
+  private queueText(position: number, size: number, capacity: number): string {
+    return `Queued at position ${position} of ${size} · ${capacity} playing. Keep this window open.`;
+  }
+
+  private handleQueue(_kind: 'queued' | 'update', position: number, size: number, capacity: number): void {
+    this.pendingQueue = true;
+    this.queuePosition = position;
+    this.memberInfo.capacity = capacity;
+    this.memberInfo.queue = size;
+    const text = this.queueText(position, size, capacity);
+    this.setLobbyStatus(text, 'info');
+    this.setLobbyBusy(true);
+    const now = performance.now();
+    if (this.attached && now - this.lastQueueToast > 5000) {
+      this.lastQueueToast = now;
+      this.game.toast(text, 'info');
+    }
+    this.syncQueueButton();
+  }
+
+  private syncQueueButton(): void {
+    const button = this.lobbyEl?.querySelector('[data-net-queue-cancel]') as HTMLElement | null;
+    if (button) button.classList.toggle('hidden', !this.pendingQueue);
+  }
+
+  private cancelQueue(): void {
+    if (!this.pendingQueue) return;
+    this.pendingQueue = false;
+    this.queuePosition = 0;
+    this.client.cancelPendingJoin('Left the shared-world queue.');
+    this.syncQueueButton();
+    this.setLobbyBusy(false);
+    this.setLobbyStatus('Left the shared-world queue.', 'info');
   }
 
   private readName(): string {
@@ -640,6 +785,8 @@ export class MultiplayerRuntime {
       templateKey: welcome.world.templateKey,
       templateName: welcome.world.templateName,
       players: welcome.players.length,
+      capacity: this.client.openWorld?.capacity || this.client.capacity || 0,
+      queue: this.client.queue,
       edits: welcome.world.edits.length,
       locked: this.client.openAccess.locked,
       private: this.client.openAccess.private,
@@ -676,6 +823,9 @@ export class MultiplayerRuntime {
     this.room = welcome.room;
     this.selfId = welcome.you.id;
     this.isOp = welcome.you.op === true;
+    this.pendingQueue = false;
+    this.queuePosition = 0;
+    this.lastQueueToast = 0;
     const shared = welcome.room.code === 'SHARED';
     this.players.clear();
     for (const player of welcome.players) this.players.set(player.id, player);
@@ -724,6 +874,7 @@ export class MultiplayerRuntime {
           <b data-net-room-code>${escapeHtml(shared ? 'SHARED' : this.room?.code ?? 'ROOM')}</b>
           <div class="spacer"></div>
           ${shared ? '' : '<button class="btn ghost small" data-net-copy title="Copy invite link">Invite</button>'}
+          <button class="btn ghost small hidden" data-net-members title="Members and access">Members</button>
           <button class="btn ghost small danger-text" data-net-leave title="Leave the room">Leave</button>
         </div>
         <div class="net-session-meta" data-net-meta></div>
@@ -744,6 +895,40 @@ export class MultiplayerRuntime {
     this.chatHintEl = layer.querySelector('[data-net-hint]') as HTMLDivElement;
     layer.addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
+      if (this.membersOverlay && target === this.membersOverlay) {
+        this.closeMembersOverlay();
+        return;
+      }
+      if (target.closest('[data-net-members-close]')) {
+        this.closeMembersOverlay();
+        return;
+      }
+      if (target.closest('[data-net-members]')) {
+        this.openMembersOverlay();
+        return;
+      }
+      if (target.closest('[data-net-member-add]')) {
+        const input = this.membersOverlay?.querySelector('[data-net-member-input]') as HTMLInputElement | null;
+        const value = (input?.value || '').trim();
+        if (value) {
+          this.client.setAllowlisted(value, true);
+          if (input) input.value = '';
+          this.game.toast(`Allowlisting ${value}…`, 'info');
+        }
+        return;
+      }
+      const allowButton = target.closest('[data-member-allow]') as HTMLElement | null;
+      if (allowButton) {
+        const id = allowButton.dataset.memberAllow || '';
+        if (id) this.client.setAllowlisted(id, allowButton.dataset.allow === '1');
+        return;
+      }
+      const opButton = target.closest('[data-member-op]') as HTMLElement | null;
+      if (opButton) {
+        const id = opButton.dataset.memberOp || '';
+        if (id) this.client.setMemberOp(id, opButton.dataset.op === '1');
+        return;
+      }
       if (target.closest('[data-net-copy]')) {
         void this.copyInvite();
         return;
@@ -761,7 +946,85 @@ export class MultiplayerRuntime {
         this.closeChat();
       }
     });
+    this.updateMemberButton();
     this.updateMeta();
+  }
+
+  private updateMemberButton(): void {
+    const button = this.layerEl?.querySelector('[data-net-members]') as HTMLElement | null;
+    if (button) button.classList.toggle('hidden', !this.isOp);
+    if (!this.isOp) this.closeMembersOverlay();
+  }
+
+  private openMembersOverlay(): void {
+    if (!this.isOp || !this.layerEl) return;
+    if (!this.membersOverlay) this.buildMembersOverlay();
+    this.membersOverlay?.classList.remove('hidden');
+    this.client.requestMembers();
+    this.renderMembersOverlay();
+  }
+
+  private closeMembersOverlay(): void {
+    this.membersOverlay?.classList.add('hidden');
+  }
+
+  private buildMembersOverlay(): void {
+    if (!this.layerEl || this.membersOverlay) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'net-members-overlay hidden';
+    overlay.innerHTML = `
+      <div class="net-members-panel">
+        <div class="net-members-head">
+          <div>
+            <b>Members &amp; access</b>
+            <div class="muted tiny">Durable identities and allowlist live on the server.</div>
+          </div>
+          <div class="spacer"></div>
+          <button class="close-x" data-net-members-close>✕</button>
+        </div>
+        <div class="net-members-info" data-net-members-info></div>
+        <div class="net-members-add">
+          <input class="input" data-net-member-input maxlength="40" autocomplete="off" spellcheck="false" placeholder="Member name or id"/>
+          <button class="btn ghost small" data-net-member-add type="button">Allowlist</button>
+        </div>
+        <div class="net-members-list" data-net-members-list></div>
+      </div>
+    `;
+    this.layerEl.appendChild(overlay);
+    this.membersOverlay = overlay;
+    this.renderMembersOverlay();
+  }
+
+  private renderMembersOverlay(): void {
+    if (!this.membersOverlay) return;
+    const info = this.membersOverlay.querySelector('[data-net-members-info]') as HTMLElement | null;
+    const list = this.membersOverlay.querySelector('[data-net-members-list]') as HTMLElement | null;
+    if (!info || !list) return;
+    const allowed = this.memberRows.filter((member) => member.allowlisted).length;
+    const online = this.memberRows.filter((member) => member.online).length;
+    const capacity = this.memberInfo.capacity || this.client.capacity || 0;
+    info.textContent = `${this.memberRows.length} member${this.memberRows.length === 1 ? '' : 's'} · ${allowed} allowlisted · ${online} online · ${this.memberInfo.queue} queued · capacity ${capacity || '—'}`;
+    if (!this.memberRows.length) {
+      list.innerHTML = '<div class="net-empty">No members yet. Players who join with a member identity appear here.</div>';
+      return;
+    }
+    list.innerHTML = this.memberRows
+      .map((member) => {
+        const label = member.name || member.id.slice(0, 8);
+        const role = member.op
+          ? '<span class="pill gold tiny-pill">Op</span>'
+          : member.allowlisted
+            ? '<span class="pill green tiny-pill">Allowed</span>'
+            : '<span class="pill tiny-pill">Member</span>';
+        return `<div class="net-member-row">
+          <span class="net-player-dot" style="background:${member.online ? '#8ce05f' : '#546a78'}"></span>
+          <span class="net-member-name">${escapeHtml(label)}${member.online ? ' <span class="muted tiny">online</span>' : ''}</span>
+          ${role}
+          ${member.op ? '' : `<button class="btn ghost small" data-member-allow="${escapeHtml(member.id)}" data-allow="${member.allowlisted ? '0' : '1'}" type="button">${member.allowlisted ? 'Unallow' : 'Allow'}</button>`}
+          <button class="btn ghost small" data-member-op="${escapeHtml(member.id)}" data-op="${member.op ? '0' : '1'}" type="button">${member.op ? 'Deop' : 'Op'}</button>
+        </div>`;
+      })
+      .join('');
   }
 
   private renderRoster(): void {
@@ -772,18 +1035,25 @@ export class MultiplayerRuntime {
       if (b.id === this.selfId) return 1;
       return a.name.localeCompare(b.name);
     });
-    const signature = players.map((p) => `${p.id}:${p.name}:${p.host}:${p.id === this.selfId ? this.isOp : p.op}`).join('|');
+    const signature = players
+      .map(
+        (p) =>
+          `${p.id}:${p.name}:${p.host}:${p.member ? 'm' : 'g'}:${p.id === this.selfId ? this.isOp : p.op}`,
+      )
+      .join('|');
     if (signature === this.rosterSignature) return;
     this.rosterSignature = signature;
     this.rosterEl.innerHTML = players
       .map((player) => {
         const self = player.id === this.selfId;
         const op = self ? this.isOp : player.op === true;
+        const member = self ? !!this.client.member.id : player.member === true;
         return `<div class="net-player${self ? ' self' : ''}">
           <span class="net-player-dot" style="background:${player.host ? '#f7c65a' : self ? '#8ce05f' : '#7bb7dd'}"></span>
           <span class="net-player-name">${escapeHtml(player.name)}${self ? ' (you)' : ''}</span>
           ${player.host ? '<span class="pill gold tiny-pill">Host</span>' : ''}
           ${op && !player.host ? '<span class="pill gold tiny-pill">Op</span>' : ''}
+          ${member ? '<span class="pill blue tiny-pill">Member</span>' : ''}
         </div>`;
       })
       .join('');
@@ -793,8 +1063,8 @@ export class MultiplayerRuntime {
     if (!this.metaEl || !this.room) return;
     const max = this.room.settings.maxPlayers || 8;
     const latency = Math.round(this.client.latency);
-    const op = this.isOp ? ' · operator' : '';
-    this.metaEl.textContent = `${this.players.size}/${max} players · ${latency > 0 ? `${latency} ms` : 'syncing…'}${op}`;
+    const role = this.isOp ? 'operator' : this.client.member.id ? 'member' : 'guest';
+    this.metaEl.textContent = `${this.players.size}/${max} players · ${latency > 0 ? `${latency} ms` : 'syncing…'} · ${role}`;
   }
 
   private spawnAvatar(player: NetPlayerState): void {
@@ -889,6 +1159,7 @@ export class MultiplayerRuntime {
     const typing =
       !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
     if (event.key === 'Enter') {
+      if (this.membersOverlay && !this.membersOverlay.classList.contains('hidden')) return;
       if (this.chatOpen) {
         event.preventDefault();
         event.stopPropagation();
@@ -902,10 +1173,18 @@ export class MultiplayerRuntime {
       }
       return;
     }
-    if (event.key === 'Escape' && this.chatOpen) {
-      event.preventDefault();
-      event.stopPropagation();
-      this.closeChat();
+    if (event.key === 'Escape') {
+      if (this.membersOverlay && !this.membersOverlay.classList.contains('hidden')) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeMembersOverlay();
+        return;
+      }
+      if (this.chatOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeChat();
+      }
     }
   };
 

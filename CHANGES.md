@@ -43,6 +43,16 @@
   save/load, and export as `.bbmodel`; the loader now honors bone and cube visibility.
   Blank rigs start with a paintable 32×32 checker texture. Round-trip coverage lives in
   `tests/bbmodel.test.ts`.
+- **Multiplayer Phase 2** (`server/index.mjs`, `server/world-store-sqlite.mjs`,
+  `src/net/protocol.ts`, `src/net/NetClient.ts`, `src/net/MultiplayerRuntime.ts`): the shared
+  world now persists to a WAL SQLite database (`open.sqlite`) with a snapshot on every save,
+  48 h retention (512 max) and a one-time import of the legacy `open.json`. Guests stay
+  anonymous while a member token in `localStorage` gives a durable identity — the server keeps
+  only its SHA-256 prefix — and operators get a **Members** overlay to allow/unallow, op/deop
+  and add by name or id. Full shards put joins in a FIFO queue with live positions and
+  stale-entry expiry, and `GET /servers.json` publishes a secret-free directory entry.
+  Capacity defaults to 16 (max 32); invite rooms stay at 8. Server tests cover migration,
+  retention, accounts and queueing.
 - **Real lighting engine** (`src/engine/world/Lighting.ts`). Sky light and block light
   flood-fill across chunk borders and update incrementally when blocks are placed or
   broken. Blocks' `light` values (torch, lantern, glowstone, lava, crystal, towers…) were

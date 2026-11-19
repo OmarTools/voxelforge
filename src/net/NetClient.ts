@@ -12,6 +12,8 @@ import {
   normalizeRoomCode,
   type NetChatMessage,
   type NetClientMessage,
+  type NetMemberInfo,
+  type NetMemberState,
   type NetMode,
   type NetOpenAccess,
   type NetOpenWorldInfo,
@@ -35,6 +37,12 @@ export interface NetHandlers {
   onHostChanged?: (hostId: string, name: string) => void;
   onTime?: (value: number) => void;
   onOp?: (op: boolean, by: string) => void;
+  onQueued?: (position: number, size: number, capacity: number) => void;
+  onQueueUpdate?: (position: number, size: number, capacity: number) => void;
+  onMemberList?: (
+    members: NetMemberInfo[],
+    info: { capacity: number; queue: number; locked: boolean; private: boolean },
+  ) => void;
   onRoomClosed?: (reason: string) => void;
   onError?: (code: string, message: string) => void;
   onClosed?: (reason: string, intentional: boolean) => void;
@@ -65,6 +73,16 @@ export class NetClient {
   openAccess: NetOpenAccess = { locked: false, private: false };
   /** True when the server accepts an operator token. */
   adminAllowed = false;
+  /** Public server name from the latest hello. */
+  serverName = '';
+  /** Durable member identity reported by the server, if a token was sent. */
+  member: NetMemberState = { id: null, allowlisted: false, op: false };
+  /** Shared-world capacity and queue length from the latest hello. */
+  capacity = 0;
+  queue = 0;
+
+  /** Token is never shown; the server only stores its hash. */
+  memberToken = '';
 
   private socket: WebSocket | null = null;
   private helloDone = false;
@@ -86,8 +104,9 @@ export class NetClient {
     return !!this.socket && this.socket.readyState === WebSocket.OPEN && this.helloDone;
   }
 
-  async connect(name: string): Promise<void> {
+  async connect(name: string, memberToken = this.memberToken): Promise<void> {
     this.name = normalizeName(name);
+    this.memberToken = memberToken;
     if (this.connected) return;
     if (this.socket) this.close();
 
@@ -106,13 +125,27 @@ export class NetClient {
     });
 
     socket.addEventListener('open', () => {
-      this.send({ t: 'hello', protocol: NET_PROTOCOL_VERSION, name: this.name, version: NET_CLIENT_VERSION });
+      if (this.socket !== socket) {
+        socket.close();
+        return;
+      }
+      this.send({
+        t: 'hello',
+        protocol: NET_PROTOCOL_VERSION,
+        name: this.name,
+        version: NET_CLIENT_VERSION,
+        ...(this.memberToken ? { member: this.memberToken } : {}),
+      });
     });
-    socket.addEventListener('message', (event) => this.handleRaw(event.data));
+    socket.addEventListener('message', (event) => {
+      if (this.socket === socket) this.handleRaw(event.data);
+    });
     socket.addEventListener('error', () => {
       // The close handler carries the user-facing message.
     });
     socket.addEventListener('close', (event) => {
+      // A reconnect may have replaced this socket; ignore its late close.
+      if (this.socket !== socket) return;
       const wasIntentional = this.leaving;
       this.online = false;
       this.helloDone = false;
@@ -120,6 +153,10 @@ export class NetClient {
       this.openWorld = null;
       this.openAccess = { locked: false, private: false };
       this.adminAllowed = false;
+      this.serverName = '';
+      this.member = { id: null, allowlisted: false, op: false };
+      this.capacity = 0;
+      this.queue = 0;
       this.stopPing();
       this.failPending(`Connection closed (${event.code}).`);
       if (this.pendingInfo) {
@@ -132,6 +169,7 @@ export class NetClient {
         clearTimeout(this.pendingHello.timer);
         this.pendingHello = undefined;
       }
+      this.socket = null;
       this.handlers.onClosed?.(event.reason || `Connection closed (${event.code}).`, wasIntentional);
     });
 
@@ -149,14 +187,17 @@ export class NetClient {
 
   /**
    * Join the server's shared world. Send `world` only when the server has none
-   * yet (genesis); afterwards the server's saved descriptor wins.
+   * yet (genesis); afterwards the server's saved descriptor wins. When the
+   * world is full the server replies with queue messages and the pending join
+   * resolves once a slot frees up.
    */
-  async joinOpen(name: string, password = '', world?: NetWorld): Promise<NetWelcome> {
-    await this.connect(name);
+  async joinOpen(name: string, password = '', world?: NetWorld, memberToken = this.memberToken): Promise<NetWelcome> {
+    await this.connect(name, memberToken);
     return this.awaitJoin({
       t: 'join_open',
       name: normalizeName(name),
       ...(password ? { password } : {}),
+      ...(this.memberToken ? { member: this.memberToken } : {}),
       ...(world ? { world } : {}),
     });
   }
@@ -172,8 +213,8 @@ export class NetClient {
    * without creating or joining it. Lets the lobby reject a bad password
    * before the client spends time generating terrain.
    */
-  async checkOpen(name: string, password = ''): Promise<void> {
-    await this.connect(name);
+  async checkOpen(name: string, password = '', memberToken = this.memberToken): Promise<void> {
+    await this.connect(name, memberToken);
     if (this.pendingCheck) this.failCheck('A newer access check replaced this one.');
     return new Promise<void>((resolve, reject) => {
       const timer = window.setTimeout(() => {
@@ -181,8 +222,52 @@ export class NetClient {
         reject(new Error('The server did not answer the access check.'));
       }, 8000);
       this.pendingCheck = { resolve, reject, timer };
-      this.send({ t: 'check_open', name: normalizeName(name), ...(password ? { password } : {}) });
+      this.send({
+        t: 'check_open',
+        name: normalizeName(name),
+        ...(password ? { password } : {}),
+        ...(this.memberToken ? { member: this.memberToken } : {}),
+      });
     });
+  }
+
+  requestMembers(): void {
+    this.send({ t: 'member_list' });
+  }
+
+  setAllowlisted(id: string, allowlisted: boolean): void {
+    if (!id) return;
+    this.send(allowlisted ? { t: 'allowlist_add', id } : { t: 'allowlist_remove', id });
+  }
+
+  setMemberOp(id: string, op: boolean): void {
+    if (!id) return;
+    this.send({ t: 'member_op', id, op });
+  }
+
+  leaveQueue(): void {
+    this.send({ t: 'queue_leave' });
+  }
+
+  /** Abandon a join that is waiting for a queue slot (closing the lobby). */
+  cancelPendingJoin(reason = 'Join cancelled.'): void {
+    if (!this.pendingJoin) return;
+    this.leaveQueue();
+    const pending = this.pendingJoin;
+    this.pendingJoin = undefined;
+    clearTimeout(pending.timer);
+    pending.reject(new Error(reason));
+  }
+
+  /** A queued join may wait minutes, so every queue update refreshes the timer. */
+  private extendPendingJoin(ms = 15 * 60 * 1000): void {
+    const pending = this.pendingJoin;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.timer = window.setTimeout(() => {
+      this.pendingJoin = undefined;
+      pending.reject(new Error('The shared-world queue timed out.'));
+    }, ms);
   }
 
   /** Re-read the server's hello so a reopened lobby sees current capabilities. */
@@ -198,7 +283,13 @@ export class NetClient {
         resolve();
       }, 2500);
       this.pendingInfo = { resolve, timer };
-      this.send({ t: 'hello', protocol: NET_PROTOCOL_VERSION, name: this.name, version: NET_CLIENT_VERSION });
+      this.send({
+        t: 'hello',
+        protocol: NET_PROTOCOL_VERSION,
+        name: this.name,
+        version: NET_CLIENT_VERSION,
+        ...(this.memberToken ? { member: this.memberToken } : {}),
+      });
     });
   }
 
@@ -255,9 +346,18 @@ export class NetClient {
     this.openWorld = null;
     this.openAccess = { locked: false, private: false };
     this.adminAllowed = false;
+    this.serverName = '';
+    this.member = { id: null, allowlisted: false, op: false };
+    this.capacity = 0;
+    this.queue = 0;
     this.socket?.close(1000, 'left');
     this.socket = null;
     this.helloDone = false;
+    this.pendingHello?.reject(new Error('Disconnected.'));
+    if (this.pendingHello) {
+      clearTimeout(this.pendingHello.timer);
+      this.pendingHello = undefined;
+    }
     this.failPending('Disconnected.');
     if (this.pendingInfo) {
       clearTimeout(this.pendingInfo.timer);
@@ -319,6 +419,7 @@ export class NetClient {
     switch (message.t) {
       case 'hello':
         this.playerId = message.playerId;
+        this.serverName = typeof message.name === 'string' ? message.name : '';
         this.modes = Array.isArray(message.modes) ? message.modes : [];
         this.openWorld = message.openWorld ?? null;
         this.openAccess = {
@@ -326,6 +427,13 @@ export class NetClient {
           private: message.openAccess?.private === true,
         };
         this.adminAllowed = message.admin === true;
+        this.member = {
+          id: message.member?.id ?? null,
+          allowlisted: message.member?.allowlisted === true,
+          op: message.member?.op === true,
+        };
+        this.capacity = Number(message.capacity) || 0;
+        this.queue = Number(message.queue) || 0;
         this.helloDone = true;
         if (this.pendingHello) {
           clearTimeout(this.pendingHello.timer);
@@ -338,8 +446,29 @@ export class NetClient {
           this.pendingInfo = undefined;
         }
         return;
+      case 'queued':
+      case 'queue_update': {
+        const position = Math.max(1, Number(message.position) || 1);
+        const size = Math.max(position, Number(message.size) || position);
+        const capacity = Math.max(1, Number(message.capacity) || this.capacity || 1);
+        this.queue = size;
+        this.capacity = capacity;
+        this.extendPendingJoin();
+        if (message.t === 'queued') this.handlers.onQueued?.(position, size, capacity);
+        else this.handlers.onQueueUpdate?.(position, size, capacity);
+        return;
+      }
+      case 'member_list':
+        this.handlers.onMemberList?.(message.members, {
+          capacity: Number(message.capacity) || 0,
+          queue: Number(message.queue) || 0,
+          locked: message.locked === true,
+          private: message.private === true,
+        });
+        return;
       case 'room_joined':
         this.room = message.room;
+        this.queue = 0;
         if (this.pendingJoin) {
           clearTimeout(this.pendingJoin.timer);
           this.pendingJoin.resolve(message);

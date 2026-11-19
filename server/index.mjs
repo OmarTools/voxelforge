@@ -18,13 +18,14 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { loadWorldRecord, saveWorldRecord } from './world-store.mjs';
+import { WorldStore, defaultDbPath, WORLD_RETENTION_MS } from './world-store-sqlite.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const PROTOCOL = 1;
-const SERVER_VERSION = '0.3.0';
-const MAX_PLAYERS = 8;
+const SERVER_VERSION = '0.4.0';
+const SERVER_NAME = String(process.env.SERVER_NAME || 'VoxelForge Server').slice(0, 80);
+const MAX_PLAYERS = 32;
 const MAX_EDITS = 200_000;
 const ROOM_IDLE_MS = 30 * 60 * 1000;
 const ROOM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -51,8 +52,14 @@ function parseModes(raw) {
 }
 
 const MODES = parseModes(process.env.MODES);
+/** Legacy JSON file: imported once, then kept as a read-only fallback. */
 const OPEN_WORLD_FILE = path.resolve(process.env.WORLD_FILE || 'data/worlds/open.json');
-const WORLD_BACKUPS = Math.max(0, Number(process.env.WORLD_BACKUPS ?? 8) || 0);
+const OPEN_WORLD_DB = path.resolve(process.env.WORLD_DB || defaultDbPath(OPEN_WORLD_FILE));
+const WORLD_SNAPSHOTS = Math.max(0, Number(process.env.WORLD_SNAPSHOTS ?? 512) || 0);
+const OPEN_CAPACITY = Math.max(2, Math.min(MAX_PLAYERS, Math.round(Number(process.env.OPEN_CAPACITY ?? 16) || 16)));
+const QUEUE_TTL_MS = Math.max(5_000, Number(process.env.QUEUE_TTL_MS ?? 2 * 60 * 1000) || 2 * 60 * 1000);
+const QUEUE_SWEEP_MS = Math.max(250, Number(process.env.QUEUE_SWEEP_MS ?? 5_000) || 5_000);
+const SNAPSHOT_RETENTION_MS = Math.max(60_000, Number(process.env.WORLD_RETENTION_MS ?? WORLD_RETENTION_MS) || WORLD_RETENTION_MS);
 /** Optional shared-world gate. Both are operator secrets, never sent to clients. */
 const OPEN_PASSWORD = String(process.env.OPEN_PASSWORD ?? '');
 const OPEN_ALLOWLIST = new Set(
@@ -63,14 +70,25 @@ const OPEN_ALLOWLIST = new Set(
 );
 /** When set, a client may claim operator rights with this token. */
 const ADMIN_TOKEN = String(process.env.ADMIN_TOKEN ?? '');
-/** Operator names resolved at join time would be spoofable, so ops are per session. */
-const OPEN_ACCESS = { locked: OPEN_PASSWORD.length > 0, private: OPEN_ALLOWLIST.size > 0 };
+
+/** Members and the world share one SQLite file; rooms-only servers skip it. */
+const worldStore = MODES.has('open')
+  ? new WorldStore(OPEN_WORLD_DB, {
+      legacyFile: OPEN_WORLD_FILE,
+      retentionMs: SNAPSHOT_RETENTION_MS,
+      maxSnapshots: WORLD_SNAPSHOTS,
+    }).open()
+  : null;
 
 const startedAt = Date.now();
 const rooms = new Map();
 const joinFails = new Map();
+/** Every socket, so operator lists reach hello-only clients too. */
+const connectedClients = new Set();
 /** The one shared world, when `open` mode is enabled. Never in `rooms`. */
 let openRoom = null;
+/** FIFO of clients waiting for a shared-world slot. */
+const openQueue = [];
 let saveChain = Promise.resolve();
 let consoleInput = null;
 let shuttingDown = false;
@@ -102,6 +120,55 @@ function normalizeName(input, fallback = 'Wanderer') {
   return (clean || fallback).slice(0, MAX_NAME);
 }
 
+/** Hash the member token so the durable identity never exists in the database. */
+function memberIdFromToken(token) {
+  const value = String(token ?? '').trim();
+  if (value.length < 8 || value.length > 256) return null;
+  return createHash('sha256').update(value).digest('hex').slice(0, 24);
+}
+
+/** Attach (or refresh) a member identity from the token sent with hello/join. */
+function applyMemberIdentity(client, token, name) {
+  const id = memberIdFromToken(token);
+  if (!id || !worldStore) return null;
+  client.memberId = id;
+  const member = worldStore.upsertMember({ id, name }, Date.now());
+  if (member?.op) client.op = true;
+  return member;
+}
+
+function memberFor(client) {
+  return client.memberId && worldStore ? worldStore.getMember(client.memberId) : null;
+}
+
+function memberInfoFor(client) {
+  const member = memberFor(client);
+  return { id: client.memberId || null, allowlisted: member?.allowlisted === true, op: isOp(client) };
+}
+
+function allowlistActive() {
+  return OPEN_ALLOWLIST.size > 0 || (worldStore ? worldStore.countAllowlisted() > 0 : false);
+}
+
+function openAccess() {
+  return { locked: OPEN_PASSWORD.length > 0, private: allowlistActive() };
+}
+
+function findMemberByName(rawName) {
+  const wanted = normalizeName(rawName).toLowerCase();
+  if (!wanted || !worldStore) return null;
+  return worldStore.listMembers().find((member) => member.name.toLowerCase() === wanted) || null;
+}
+
+/** Accept either a durable member id or a member display name. */
+function resolveMemberRecord(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value || !worldStore) return null;
+  const direct = worldStore.getMember(value);
+  if (direct) return direct;
+  return findMemberByName(value);
+}
+
 function sanitizeChatText(input) {
   return String(input ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT);
 }
@@ -112,14 +179,16 @@ function clampNumber(value, min, max, fallback = 0) {
   return Math.max(min, Math.min(max, n));
 }
 
-function sanitizeSettings(input, current = {}) {
+function sanitizeSettings(input, current = {}, defaultMaxPlayers = 8) {
   const src = input && typeof input === 'object' ? input : {};
   return {
     pvp: typeof src.pvp === 'boolean' ? src.pvp : current.pvp ?? false,
     friendlyFire: typeof src.friendlyFire === 'boolean' ? src.friendlyFire : current.friendlyFire ?? true,
     keepInventory: typeof src.keepInventory === 'boolean' ? src.keepInventory : current.keepInventory ?? true,
     difficulty: src.difficulty === 'hard' ? 'hard' : src.difficulty === 'normal' ? 'normal' : current.difficulty ?? 'normal',
-    maxPlayers: Math.round(clampNumber(src.maxPlayers ?? current.maxPlayers ?? MAX_PLAYERS, 2, MAX_PLAYERS, MAX_PLAYERS)),
+    maxPlayers: Math.round(
+      clampNumber(src.maxPlayers ?? current.maxPlayers ?? defaultMaxPlayers, 2, MAX_PLAYERS, defaultMaxPlayers),
+    ),
   };
 }
 
@@ -207,6 +276,32 @@ function isOp(client) {
   return client.op === true;
 }
 
+function memberListPayload() {
+  const access = openAccess();
+  const online = new Set();
+  for (const client of connectedClients) {
+    if (client.memberId && client.room) online.add(client.memberId);
+  }
+  return {
+    t: 'member_list',
+    members: (worldStore?.listMembers() ?? []).map((member) => ({ ...member, online: online.has(member.id) })),
+    capacity: openRoom?.settings.maxPlayers ?? OPEN_CAPACITY,
+    queue: openQueue.length,
+    locked: access.locked,
+    private: access.private,
+  };
+}
+
+function sendMemberList(client) {
+  if (isOp(client)) send(client, memberListPayload());
+}
+
+function sendMemberListToOps() {
+  for (const client of connectedClients) {
+    if (isOp(client)) send(client, memberListPayload());
+  }
+}
+
 function digest(value) {
   return createHash('sha256').update(String(value ?? '')).digest();
 }
@@ -217,8 +312,10 @@ function secretMatches(input, expected) {
 }
 
 /** Shared gate for genesis and preflight checks. Failed attempts share the join limiter. */
-function gateOpenAccess(ip, name, password) {
-  if (OPEN_ALLOWLIST.size && !OPEN_ALLOWLIST.has(name.toLowerCase())) {
+function gateOpenAccess(ip, name, password, memberId = null, privileged = false) {
+  const member = memberId && worldStore ? worldStore.getMember(memberId) : null;
+  const memberAllowed = member ? member.allowlisted || member.op : false;
+  if (allowlistActive() && !privileged && !OPEN_ALLOWLIST.has(name.toLowerCase()) && !memberAllowed) {
     noteJoinFailure(ip);
     return { code: 'not_allowlisted', message: 'This shared world is private.' };
   }
@@ -258,10 +355,16 @@ function findPlayerInRoom(room, rawName) {
 
 function setOp(player, room, op, by) {
   player.op = op;
+  // Durable for members; guests still get a session-scoped flag.
+  if (player.memberId && worldStore) {
+    worldStore.setMemberOp(player.memberId, op);
+    if (op) worldStore.setAllowlisted(player.memberId, true);
+  }
   send(player, { t: 'op', op, by });
   if (room) {
     broadcast(room, systemChat(op ? `${player.name} is now an operator (${by}).` : `${player.name} is no longer an operator.`));
   }
+  sendMemberListToOps();
 }
 
 /** Remove a player from a room and close their socket without touching the room. */
@@ -274,6 +377,7 @@ function evict(room, target, reason, byName) {
   broadcast(room, { t: 'player_left', playerId: target.id, name: target.name });
   broadcast(room, systemChat(`${target.name} was removed by ${byName}.`));
   if (room.players.size === 0 && room.open) void saveSharedWorld(room, 'empty');
+  admitFromQueue();
 }
 
 function roomPlayers(room) {
@@ -282,6 +386,7 @@ function roomPlayers(room) {
     name: player.name,
     host: room.hostId === player.id,
     op: isOp(player),
+    member: !!player.memberId,
     x: player.last.x,
     y: player.last.y,
     z: player.last.z,
@@ -374,7 +479,7 @@ function saveSharedWorld(room, reason, force = false) {
   saveChain = saveChain.then(async () => {
     if (!force && revision <= room.savedRevision) return;
     try {
-      await saveWorldRecord(OPEN_WORLD_FILE, worldRecord(room), { backups: WORLD_BACKUPS });
+      worldStore.saveRecord(worldRecord(room), Date.now());
       room.savedRevision = Math.max(room.savedRevision, revision);
       room.savedAt = Date.now();
       room.dirty = room.revision > room.savedRevision;
@@ -388,13 +493,16 @@ function saveSharedWorld(room, reason, force = false) {
 }
 
 async function loadSharedWorld() {
-  if (!MODES.has('open')) return;
+  if (!MODES.has('open') || !worldStore) return;
   let record;
   try {
-    record = await loadWorldRecord(OPEN_WORLD_FILE);
+    record = worldStore.loadRecord();
   } catch (error) {
-    console.error(`[net] could not read ${OPEN_WORLD_FILE}; starting a fresh shared world`, error);
+    console.error(`[net] could not read ${OPEN_WORLD_DB}; starting a fresh shared world`, error);
     return;
+  }
+  if (worldStore.migratedFrom) {
+    console.log(`[net] migrated ${worldStore.migratedFrom} into ${OPEN_WORLD_DB}`);
   }
   if (!record) {
     console.log(`[net] shared world: no save yet; the first player starts one`);
@@ -405,7 +513,11 @@ async function loadSharedWorld() {
     console.warn('[net] shared world save is invalid; starting a fresh shared world');
     return;
   }
-  openRoom = makeOpenRoom(world, sanitizeSettings(record.settings), Number(record.createdAt) || Date.now());
+  openRoom = makeOpenRoom(
+    world,
+    sanitizeSettings(record.settings, { maxPlayers: OPEN_CAPACITY }),
+    Number(record.createdAt) || Date.now(),
+  );
   openRoom.savedAt = Number(record.savedAt) || 0;
   console.log(`[net] shared world loaded: ${world.templateKey} (seed ${world.seed}, ${world.edits.length} edits)`);
 }
@@ -422,16 +534,32 @@ function joinRoom(room, client, name) {
   client.room = room;
   client.last = { x: spawn[0], y: spawn[1], z: spawn[2], yaw: 0, pitch: 0, moving: false, seq: 0 };
   client.lastInputAt = Date.now();
+  // A member row may have been granted op while this client was offline/queued.
+  if (client.memberId && worldStore) {
+    const member = worldStore.upsertMember({ id: client.memberId, name: client.name }, Date.now());
+    if (member?.op) client.op = true;
+  }
   room.players.set(client.id, client);
   room.lastActive = Date.now();
 
   send(client, {
     t: 'room_joined',
     room: roomInfo(room),
-    you: { id: client.id, name: client.name, host: room.hostId === client.id, op: isOp(client), spawn, yaw: 0 },
+    you: {
+      id: client.id,
+      name: client.name,
+      host: room.hostId === client.id,
+      op: isOp(client),
+      member: !!client.memberId,
+      memberId: client.memberId || null,
+      role: isOp(client) ? 'op' : client.memberId ? 'member' : 'guest',
+      spawn,
+      yaw: 0,
+    },
     world: roomWorld(room),
     players: roomPlayers(room),
   });
+  sendMemberList(client);
   return spawn;
 }
 
@@ -443,6 +571,7 @@ function detach(client) {
   room.lastActive = Date.now();
   if (room.players.size === 0) {
     if (room.open) void saveSharedWorld(room, 'empty');
+    admitFromQueue();
     return;
   }
   broadcast(room, { t: 'player_left', playerId: client.id, name: client.name });
@@ -454,6 +583,7 @@ function detach(client) {
     at: Date.now(),
     system: true,
   });
+  admitFromQueue();
 }
 
 function closeRoom(room, reason) {
@@ -489,6 +619,77 @@ function announceJoin(room, client) {
   }, client);
 }
 
+// -------------------------------------------------------------------- queue
+
+function queueState(entry, t = 'queue_update') {
+  return {
+    t,
+    position: openQueue.indexOf(entry) + 1,
+    size: openQueue.length,
+    capacity: openRoom?.settings.maxPlayers ?? OPEN_CAPACITY,
+  };
+}
+
+function sendQueueState(entry, t = 'queue_update') {
+  if (entry) send(entry.client, queueState(entry, t));
+}
+
+function updateQueuePositions(except = null) {
+  for (const entry of openQueue) {
+    if (entry !== except) sendQueueState(entry, 'queue_update');
+  }
+}
+
+function enqueueOpen(client, name) {
+  let entry = openQueue.find((queued) => queued.client === client);
+  if (entry) {
+    entry.name = name;
+    entry.lastSeenAt = Date.now();
+    sendQueueState(entry, 'queue_update');
+    return entry;
+  }
+  entry = { client, name, enqueuedAt: Date.now(), lastSeenAt: Date.now() };
+  openQueue.push(entry);
+  sendQueueState(entry, 'queued');
+  updateQueuePositions(entry);
+  console.log(`[net] ${name} queued for the shared world (position ${openQueue.length})`);
+  return entry;
+}
+
+function removeFromQueue(client) {
+  const index = openQueue.findIndex((entry) => entry.client === client);
+  if (index < 0) return false;
+  openQueue.splice(index, 1);
+  updateQueuePositions();
+  return true;
+}
+
+function touchQueue(client) {
+  const entry = openQueue.find((queued) => queued.client === client);
+  if (entry) entry.lastSeenAt = Date.now();
+}
+
+/** Fill every free slot in FIFO order and tell the rest their new position. */
+function admitFromQueue() {
+  if (!openRoom || !openQueue.length) return 0;
+  let admitted = 0;
+  while (openQueue.length && openRoom.players.size < openRoom.settings.maxPlayers) {
+    const entry = openQueue.shift();
+    if (entry.client.ws.readyState !== 1 || entry.client.room) {
+      admitted += 1;
+      continue;
+    }
+    joinRoom(openRoom, entry.client, entry.name);
+    announceJoin(openRoom, entry.client);
+    admitted += 1;
+    console.log(
+      `[net] ${entry.client.name} admitted from the queue (${openRoom.players.size}/${openRoom.settings.maxPlayers})`,
+    );
+  }
+  if (admitted) updateQueuePositions();
+  return admitted;
+}
+
 // ---------------------------------------------------------------- commands
 
 function setSharedTime(room, value) {
@@ -510,7 +711,7 @@ function handleCommand(client, room, text) {
     note(
       client,
       isOp(client)
-        ? 'Commands: /kick <name> [reason] · /time <0-24> · /save · /say <text> · /op <name> · /deop <name>'
+        ? 'Commands: /kick <name> [reason] · /time <0-24> · /save · /say <text> · /op <name> · /deop <name> · /allow <name|id> · /unallow <name|id> · /members · /queue'
         : 'Only operators can run commands. Ask the server owner for operator rights.',
     );
     return;
@@ -526,6 +727,35 @@ function handleCommand(client, room, text) {
     if (!target) return note(client, 'No player with that name is in this room.');
     if (target === client) return note(client, 'You cannot kick yourself.');
     evict(room, target, reason.join(' ') || 'You were removed by an operator.', client.name);
+    return;
+  }
+
+  if (command === 'allow' || command === 'unallow') {
+    if (!room.open) return note(client, 'The allowlist applies to the shared world only.');
+    if (!worldStore) return note(client, 'This server has no shared-world store.');
+    const online = args ? findPlayerInRoom(room, args) : null;
+    const member = online?.memberId ? worldStore.getMember(online.memberId) : resolveMemberRecord(args);
+    if (!member) return note(client, 'No member with that name or id. Guests cannot be allowlisted.');
+    const allow = command === 'allow';
+    worldStore.setAllowlisted(member.id, allow);
+    note(client, `${member.name || member.id} is ${allow ? 'allowlisted' : 'off the allowlist'}${allow ? '' : member.op ? ' (still an operator)' : ''}.`);
+    sendMemberListToOps();
+    return;
+  }
+
+  if (command === 'members') {
+    if (!worldStore) return note(client, 'This server has no shared-world store.');
+    sendMemberList(client);
+    const members = worldStore.listMembers();
+    const allowed = members.filter((member) => member.allowlisted).length;
+    note(client, `${members.length} member${members.length === 1 ? '' : 's'} · ${allowed} allowlisted · ${openQueue.length} queued.`);
+    return;
+  }
+
+  if (command === 'queue') {
+    if (!room.open) return note(client, 'There is no shared-world queue.');
+    const capacity = openRoom?.settings.maxPlayers ?? OPEN_CAPACITY;
+    note(client, `${openQueue.length} waiting · ${openRoom?.players.size ?? 0}/${capacity} playing.`);
     return;
   }
 
@@ -669,30 +899,39 @@ function handleMessage(client, raw) {
     }
     client.hello = true;
     client.name = normalizeName(message.name, `Wanderer-${client.id.slice(0, 3)}`);
+    applyMemberIdentity(client, message.member, client.name);
     send(client, {
       t: 'hello',
       protocol: PROTOCOL,
       version: SERVER_VERSION,
+      name: SERVER_NAME,
       playerId: client.id,
       serverTime: Date.now(),
       modes: [...MODES],
-      openAccess: OPEN_ACCESS,
+      openAccess: openAccess(),
       admin: ADMIN_TOKEN.length > 0,
+      member: memberInfoFor(client),
+      capacity: openRoom?.settings.maxPlayers ?? OPEN_CAPACITY,
+      queue: openQueue.length,
       openWorld: openRoom
         ? {
             templateKey: openRoom.world.templateKey,
             templateName: openRoom.world.templateName,
             players: openRoom.players.size,
+            capacity: openRoom.settings.maxPlayers,
+            queue: openQueue.length,
             edits: openRoom.edits.size,
-            locked: OPEN_ACCESS.locked,
-            private: OPEN_ACCESS.private,
+            locked: openAccess().locked,
+            private: openAccess().private,
           }
         : null,
     });
+    sendMemberList(client);
     return;
   }
 
   if (!client.hello) return fail(client, 'no_hello', 'Send hello first.');
+  touchQueue(client);
 
   if (message.t === 'ping') {
     send(client, { t: 'pong', at: Number(message.at) || 0, serverTime: Date.now() });
@@ -747,9 +986,10 @@ function handleMessage(client, raw) {
     if (!MODES.has('open')) return fail(client, 'mode_disabled', 'This server does not host a shared world.');
     if (!allowJoinAttempt(client.ip)) return fail(client, 'rate_limited', 'Too many failed joins. Wait a minute.');
     const name = normalizeName(message.name || client.name);
-    const denied = gateOpenAccess(client.ip, name, message.password);
+    applyMemberIdentity(client, message.member, name);
+    const denied = gateOpenAccess(client.ip, name, message.password, client.memberId, isOp(client));
     if (denied) return fail(client, denied.code, denied.message);
-    send(client, { t: 'open_ok', locked: OPEN_ACCESS.locked, private: OPEN_ACCESS.private });
+    send(client, { t: 'open_ok', ...openAccess() });
     return;
   }
 
@@ -759,21 +999,65 @@ function handleMessage(client, raw) {
     const ip = client.ip;
     if (!allowJoinAttempt(ip)) return fail(client, 'rate_limited', 'Too many failed joins. Wait a minute.');
     const name = normalizeName(message.name || client.name);
-    const denied = gateOpenAccess(ip, name, message.password);
+    applyMemberIdentity(client, message.member, name);
+    const denied = gateOpenAccess(ip, name, message.password, client.memberId, isOp(client));
     if (denied) return fail(client, denied.code, denied.message);
     if (!openRoom) {
       const world = sanitizeWorld(message.world);
       if (!world) return fail(client, 'world_missing', 'This server has no shared world yet. Start one from the lobby.');
-      openRoom = makeOpenRoom(world, sanitizeSettings(message.settings));
+      openRoom = makeOpenRoom(world, sanitizeSettings(message.settings, { maxPlayers: OPEN_CAPACITY }), Date.now());
       console.log(`[net] shared world created: ${world.templateKey} (seed ${world.seed}, ${world.edits.length} edits)`);
       void saveSharedWorld(openRoom, 'genesis', true);
     }
     if (openRoom.players.size >= openRoom.settings.maxPlayers) {
-      return fail(client, 'room_full', 'The shared world is full.');
+      enqueueOpen(client, name);
+      return;
     }
+    removeFromQueue(client);
     joinRoom(openRoom, client, name);
     announceJoin(openRoom, client);
     console.log(`[net] ${client.name} joined the shared world (${openRoom.players.size}/${openRoom.settings.maxPlayers})`);
+    return;
+  }
+
+  if (message.t === 'queue_leave') {
+    if (removeFromQueue(client)) note(client, 'You left the shared-world queue.');
+    return;
+  }
+
+  if (message.t === 'member_list') {
+    if (!isOp(client)) return fail(client, 'not_op', 'Only operators can view the member list.');
+    sendMemberList(client);
+    return;
+  }
+
+  if (message.t === 'allowlist_add' || message.t === 'allowlist_remove') {
+    if (!isOp(client)) return fail(client, 'not_op', 'Only operators can change the allowlist.');
+    if (!worldStore) return fail(client, 'mode_disabled', 'This server has no shared-world store.');
+    const member = resolveMemberRecord(message.id);
+    if (!member) return fail(client, 'unknown_member', 'No member with that id or name.');
+    const allow = message.t === 'allowlist_add';
+    worldStore.setAllowlisted(member.id, allow);
+    note(client, `${member.name || member.id} is ${allow ? 'allowlisted' : 'off the allowlist'}.`);
+    sendMemberListToOps();
+    return;
+  }
+
+  if (message.t === 'member_op') {
+    if (!isOp(client)) return fail(client, 'not_op', 'Only operators can change operator rights.');
+    if (!worldStore) return fail(client, 'mode_disabled', 'This server has no shared-world store.');
+    const member = resolveMemberRecord(message.id);
+    if (!member) return fail(client, 'unknown_member', 'No member with that id or name.');
+    const op = message.op === true;
+    worldStore.setMemberOp(member.id, op);
+    for (const connected of connectedClients) {
+      if (connected.memberId === member.id) {
+        connected.op = op;
+        send(connected, { t: 'op', op, by: client.name });
+      }
+    }
+    note(client, `${member.name || member.id} is ${op ? 'now an operator' : 'no longer an operator'}.`);
+    sendMemberListToOps();
     return;
   }
 
@@ -786,6 +1070,7 @@ function handleMessage(client, raw) {
     }
     client.op = true;
     send(client, { t: 'op', op: true, by: 'token' });
+    sendMemberList(client);
     if (client.room) broadcast(client.room, systemChat(`${client.name} signed in as an operator.`));
     console.log(`[net] ${client.name} claimed operator rights with the server token`);
     return;
@@ -899,31 +1184,81 @@ function handleMessage(client, raw) {
   }
 }
 
+function publicServers() {
+  const access = openAccess();
+  const servers = [];
+  if (MODES.has('open')) {
+    servers.push({
+      id: 'shared',
+      name: openRoom ? openRoom.world.templateName : 'Shared World',
+      mode: 'open',
+      players: openRoom?.players.size ?? 0,
+      capacity: openRoom?.settings.maxPlayers ?? OPEN_CAPACITY,
+      queue: openQueue.length,
+      password: access.locked,
+      allowlist: access.private,
+      templateKey: openRoom?.world.templateKey ?? null,
+      version: SERVER_VERSION,
+    });
+  }
+  if (MODES.has('rooms')) {
+    let players = 0;
+    for (const room of rooms.values()) players += room.players.size;
+    servers.push({
+      id: 'rooms',
+      name: 'Invite rooms',
+      mode: 'rooms',
+      rooms: rooms.size,
+      players,
+      capacity: MAX_PLAYERS,
+      queue: 0,
+      password: false,
+      allowlist: false,
+      version: SERVER_VERSION,
+    });
+  }
+  return { name: SERVER_NAME, version: SERVER_VERSION, protocol: PROTOCOL, servers };
+}
+
 const server = http.createServer((req, res) => {
   const url = req.url ? new URL(req.url, 'http://localhost') : null;
+  if (url?.pathname === '/servers.json') {
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-store',
+    });
+    res.end(JSON.stringify(publicServers()));
+    return;
+  }
   if (url?.pathname === '/health') {
     let players = 0;
     for (const room of allRooms()) players += room.players.size;
     const modes = [...MODES];
-    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    const access = openAccess();
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
     res.end(JSON.stringify({
       ok: true,
+      name: SERVER_NAME,
       protocol: PROTOCOL,
       version: SERVER_VERSION,
       modes,
       rooms: rooms.size,
       players,
+      queue: openQueue.length,
       admin: ADMIN_TOKEN.length > 0,
-      openAccess: OPEN_ACCESS,
+      openAccess: access,
       openWorld: openRoom
         ? {
             templateKey: openRoom.world.templateKey,
             templateName: openRoom.world.templateName,
             players: openRoom.players.size,
+            capacity: openRoom.settings.maxPlayers,
+            queue: openQueue.length,
             edits: openRoom.edits.size,
             savedAt: openRoom.savedAt,
-            locked: OPEN_ACCESS.locked,
-            private: OPEN_ACCESS.private,
+            locked: access.locked,
+            private: access.private,
           }
         : null,
       uptime: Math.round((Date.now() - startedAt) / 1000),
@@ -931,7 +1266,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-  res.end('VoxelForge multiplayer server. Connect with a WebSocket. GET /health for status.\n');
+  res.end('VoxelForge multiplayer server. Connect with a WebSocket. GET /health or /servers.json for status.\n');
 });
 
 const wss = new WebSocketServer({
@@ -952,11 +1287,13 @@ wss.on('connection', (ws, req) => {
     name: 'Wanderer',
     hello: false,
     op: false,
+    memberId: null,
     room: null,
     last: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0, moving: false, seq: 0 },
     lastInputAt: Date.now(),
     chatTimes: [],
   };
+  connectedClients.add(client);
 
   ws.on('message', (raw) => {
     try {
@@ -968,6 +1305,8 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
+    connectedClients.delete(client);
+    removeFromQueue(client);
     const room = client.room;
     if (!room) return;
     if (room.hostId === client.id) {
@@ -1013,15 +1352,27 @@ setInterval(() => {
   }
 }, 60_000);
 
+setInterval(() => {
+  const now = Date.now();
+  for (const entry of [...openQueue]) {
+    if (now - entry.lastSeenAt <= QUEUE_TTL_MS) continue;
+    removeFromQueue(entry.client);
+    fail(entry.client, 'queue_expired', 'Your place in the shared-world queue expired. Join again.');
+    console.log(`[net] ${entry.name} was dropped from the shared-world queue after going quiet`);
+  }
+}, QUEUE_SWEEP_MS);
+
 await loadSharedWorld();
 
 server.listen(PORT, HOST, () => {
   const modes = [...MODES].join('+');
-  console.log(`[net] VoxelForge multiplayer server v${SERVER_VERSION} on ws://${HOST}:${PORT} (${modes})`);
-  console.log(`[net] health: http://127.0.0.1:${PORT}/health · protocol ${PROTOCOL}`);
+  console.log(`[net] ${SERVER_NAME} v${SERVER_VERSION} on ws://${HOST}:${PORT} (${modes})`);
+  console.log(`[net] health: http://127.0.0.1:${PORT}/health · servers: /servers.json · protocol ${PROTOCOL}`);
   if (MODES.has('open')) {
-    const access = [OPEN_ACCESS.locked ? 'password' : '', OPEN_ACCESS.private ? 'allowlist' : ''].filter(Boolean);
-    console.log(`[net] shared world file: ${OPEN_WORLD_FILE}${access.length ? ` · access: ${access.join(' + ')}` : ''}`);
+    const access = openAccess();
+    const flags = [access.locked ? 'password' : '', access.private ? 'allowlist' : ''].filter(Boolean);
+    console.log(`[net] shared world db: ${OPEN_WORLD_DB}${flags.length ? ` · access: ${flags.join(' + ')}` : ''}`);
+    console.log(`[net] shared-world capacity: ${OPEN_CAPACITY} · queue ttl: ${Math.round(QUEUE_TTL_MS / 1000)}s`);
   }
   if (ADMIN_TOKEN) console.log('[net] operator token: enabled');
   console.log('[net] console: type help for operator commands');
@@ -1055,6 +1406,11 @@ async function shutdown(signal) {
     openRoom.players.clear();
   }
   for (const room of [...rooms.values()]) closeRoom(room, 'Server is shutting down.');
+  try {
+    worldStore?.close();
+  } catch (error) {
+    console.warn('[net] could not close the world store', error);
+  }
   for (const client of wss.clients) client.close(1001, 'server shutdown');
   wss.close(() => server.close(() => process.exit(0)));
   setTimeout(() => process.exit(0), 3000).unref();

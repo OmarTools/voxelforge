@@ -121,18 +121,32 @@ save and reload the project, and export a `.bbmodel` that opens in Blockbench.
 ## 5. Multiplayer Phase 2 remainder
 From `docs/multiplayer.md` — the open checkboxes.
 
-- [ ] **Guest / member / op account model**: guests are anonymous sessions; members are
+- [x] **Guest / member / op account model**: guests are anonymous sessions; members are
       named with a durable identity (token in local storage) and can be allowlisted;
       ops are members with moderation rights. Keep the password/allowlist gates working.
-- [ ] **Durable allowlist UI** for ops (add/remove members without editing env vars).
-- [ ] **SQLite world file + 48 h retention**: replace the atomic JSON file with SQLite
+- [x] **Durable allowlist UI** for ops (add/remove members without editing env vars).
+- [x] **SQLite world file + 48 h retention**: replace the atomic JSON file with SQLite
       (WAL), keep rolling backups, prune world snapshots older than 48 h, and migrate an
       existing `open.json` on first boot.
-- [ ] **Join queue and capacity handling**: when the shard is full, put joins in a FIFO
+- [x] **Join queue and capacity handling**: when the shard is full, put joins in a FIFO
       queue with a position in the lobby, admit as slots free up, and expire stale queue
       entries.
-- [ ] **Public server-list JSON endpoint** (optional): `/servers.json` with name, mode,
+- [x] **Public server-list JSON endpoint** (optional): `/servers.json` with name, mode,
       players/capacity, version and whether a password is required — no secrets.
+
+Notes: `server/world-store-sqlite.mjs` keeps the live record, rolling snapshots (48 h and
+a 512-row cap) and the member table in one WAL database (`open.sqlite` by default). On
+first boot an existing `open.json` is imported and left untouched for downgrades. Member
+tokens live in `localStorage`; the server stores only a SHA-256 prefix as `member_id`, so
+a database leak cannot impersonate anyone. Ops are durable member grants (`op` implies
+allowlisted), while the `ADMIN_TOKEN` remains a session-scoped override that also bypasses
+the allowlist (but not the password). The lobby always shows guest/member/operator status,
+the shared-world card shows capacity and queue depth, and full shards send `queued` /
+`queue_update` positions while the join promise waits. Ops get a **Members** overlay with
+allowlist and op toggles plus add-by-name/id. `/servers.json` exposes only display metadata
+and booleans; passwords, allowlist names, tokens and member ids never leave `/health` or
+the operator-only `member_list` message. Shared capacity defaults to 16 and can be raised
+to 32; invite rooms keep their 8-player default.
 
 Acceptance: server tests cover accounts, retention and queueing; a full shard queues
 instead of erroring; a restart keeps the world and members; the JSON endpoint leaks

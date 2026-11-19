@@ -1674,6 +1674,29 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .net-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 16px; border: 1px dashed #354b5d; text-align: center; font-size: 12px; line-height: 1.5; color: #a8bcc9; }
 .net-empty p { margin: 0; }
 
+.net-identity-row { display: flex; align-items: center; gap: 10px; margin: -4px 0 14px; }
+.net-identity-chip { flex: none; padding: 3px 8px; border: 1px solid #46692f; background: rgba(87, 148, 55, 0.12); color: #b9f196; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; }
+.net-identity-chip.guest { border-color: #3b5062; background: rgba(90, 120, 140, 0.1); color: #a8bcc9; }
+.net-identity-chip.op { border-color: #6b5624; background: rgba(180, 130, 40, 0.12); color: #ffe0a0; }
+.net-identity-row .btn { margin-left: auto; }
+.net-identity-row .tiny { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.net-members-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(3, 7, 10, 0.62); pointer-events: auto; backdrop-filter: blur(2px); }
+.net-members-overlay.hidden { display: none; }
+.net-members-panel { width: min(560px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column; padding: 14px 16px 12px; background: linear-gradient(165deg, #101a22, #080f15); border: 1px solid #3b566b; box-shadow: 0 24px 70px rgba(0,0,0,0.55); }
+.net-members-head { display: flex; align-items: flex-start; gap: 10px; }
+.net-members-head b { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: #e8f4ea; }
+.net-members-head .tiny { margin-top: 3px; }
+.net-members-info { margin: 8px 0 10px; padding-bottom: 8px; border-bottom: 1px solid #263a49; font-size: 9.5px; letter-spacing: 0.05em; color: #8fa6b6; }
+.net-members-add { display: flex; gap: 8px; margin-bottom: 9px; }
+.net-members-add .input { flex: 1; min-height: 28px; padding: 4px 8px; font-size: 11px; }
+.net-members-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 40px; }
+.net-member-row { display: flex; align-items: center; gap: 7px; padding: 4px 6px; background: rgba(255,255,255,0.028); border: 1px solid transparent; }
+.net-member-row:hover { border-color: #2e4355; }
+.net-member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: #d6e4ec; }
+.net-member-row .btn { min-height: 22px; padding: 2px 7px; font-size: 9px; }
+#ui > .net-layer .net-members-overlay { pointer-events: auto; }
+
 /* ============================================================
    MODEL WORKBENCH
    ============================================================ */

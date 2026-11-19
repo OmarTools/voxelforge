@@ -1,8 +1,8 @@
 # VoxelForge Multiplayer — Design & Implementation
 
-**Status:** Phase 1 (invite rooms) and the Phase 2 shared-world slices — persistence, access control and
-operator tools — are implemented and shipped behind a server flag. The remaining Phase 2–4 work is still
-design.
+**Status:** Phase 1 (invite rooms) and Phase 2 (the persistent shared world, accounts, access
+control and operator tools) are implemented and shipped behind a server flag. Phases 3–4 remain
+design work.
 **Scope:** an *additional* way to play. Single-player stays first-class and fully offline.
 
 ---
@@ -16,7 +16,7 @@ configured, the bundle behaves exactly like the single-player build.
 
 ```bash
 npm run server        # invite rooms on ws://127.0.0.1:8787, health at /health
-npm run server:open   # shared world only (persists to data/worlds/open.json)
+npm run server:open   # shared world only (SQLite, data/worlds/open.sqlite)
 npm run dev           # game on http://127.0.0.1:5177
 ```
 
@@ -33,20 +33,36 @@ The server reads:
 | `PORT` | `8787` | WebSocket + health port |
 | `HOST` | `0.0.0.0` | Bind address |
 | `MODES` | `rooms` | `rooms`, `open`, or `both` (`--open` = open only) |
-| `WORLD_FILE` | `data/worlds/open.json` | Shared-world save location |
-| `WORLD_BACKUPS` | `8` | Rolling backups kept beside the save |
+| `SERVER_NAME` | `VoxelForge Server` | Public name in hello, `/health` and `/servers.json` |
+| `WORLD_FILE` | `data/worlds/open.json` | Legacy shared-world save; imported once on first boot |
+| `WORLD_DB` | `open.sqlite` beside `WORLD_FILE` | Live SQLite database (WAL, world + snapshots + members) |
+| `WORLD_RETENTION_MS` | `172800000` (48 h) | How long world snapshots are retained |
+| `WORLD_SNAPSHOTS` | `512` | Hard cap on retained snapshots |
+| `OPEN_CAPACITY` | `16` | Concurrent shared-world slots (2–32) |
+| `QUEUE_TTL_MS` | `120000` (2 min) | Drop a queued client that goes quiet for this long |
+| `QUEUE_SWEEP_MS` | `5000` | How often stale queue entries are checked |
 | `OPEN_PASSWORD` | *(empty)* | Shared-world password; unset means no password |
-| `OPEN_ALLOWLIST` | *(empty)* | Comma-separated display names allowed into the shared world |
+| `OPEN_ALLOWLIST` | *(empty)* | Extra comma-separated display names allowed into the shared world |
 | `ADMIN_TOKEN` | *(empty)* | Token a client may claim per-session operator rights with |
 | `ALLOWED_ORIGINS` | *(any)* | Comma-separated browser-origin allowlist |
 
-`OPEN_PASSWORD` and `OPEN_ALLOWLIST` gate the shared world *before* genesis, so an unauthorized
-visitor cannot create the world or fill the save file with a stranger's template. Both are operator
-secrets and are never sent to clients; the lobby only learns whether a password or allowlist exists.
-Set `ADMIN_TOKEN` when the operator cannot reach the server console (hosted deployments) — otherwise
-grant op with the console `op <name>` command.
+`OPEN_PASSWORD` and the allowlist gate the shared world *before* genesis, so an unauthorized
+visitor cannot create the world or fill the save file with a stranger's template. The password is
+an operator secret and is never sent to clients; the lobby only learns whether a password or
+allowlist exists. `OPEN_ALLOWLIST` remains a static env convenience, while the durable allowlist
+lives in the member table and is edited from the in-game **Members** overlay. Set `ADMIN_TOKEN`
+when the operator cannot reach the server console (hosted deployments) — otherwise grant op with
+the console `op <name>` command or the member overlay. An operator token also bypasses the member
+allowlist, but never the password.
+
+The legacy `open.json` is imported into SQLite on first boot and left untouched, so an older
+server can still be started against it. Delete `open.sqlite` to start over; snapshots are pruned
+to 48 h / 512 rows automatically.
 
 Set `ALLOWED_ORIGINS` before exposing the socket publicly, and terminate TLS in front of it.
+`GET /servers.json` is the optional public directory entry: server name, version, mode, player and
+queue counts, capacity, template key and whether a password/allowlist is required — never names,
+tokens or hashes.
 
 ### What works today
 
@@ -55,21 +71,38 @@ Set `ALLOWED_ORIGINS` before exposing the socket publicly, and terminate TLS in 
 | Transport | One WebSocket per session, JSON text frames, protocol `1`, 4 s ping |
 | Modes | Invite rooms, one persistent shared world, or both per server |
 | Invite rooms | `WORD-XXXX` codes, create/join/late join, 8 players, 24 h TTL, host-owned |
-| Shared world | One world per process, joins without a code, survives restarts, up to 8 players |
+| Shared world | One world per process, joins without a code, survives restarts, 16 slots by default (max 32) |
+| Accounts | Guest sessions are anonymous; a member token in `localStorage` gives a durable identity; ops are members with moderation rights. Only a SHA-256 prefix of the token is stored |
 | World | Host/first player uploads `seed`, `baseY`, `skyTime`, `rules`, `spawn` and the edit list; everyone regenerates the same deterministic terrain and replays the edits |
 | Movement | 66 ms client input (≈15 Hz), 12 Hz server snapshots, remote avatars smoothed toward the latest snapshot |
 | Blocks | Place/break apply locally first, are relayed, then reach peers through `Game.applyRemoteBlock` (never re-recorded in the local edit log) |
 | Chat | Enter opens chat, Enter sends, Esc cancels; 180 chars, 5 messages / 10 s; `/help` and operator commands |
-| Roster | Live player list with host and op badges, player count and round-trip latency |
-| Access | Optional `OPEN_PASSWORD` and/or `OPEN_ALLOWLIST`, checked before genesis; the lobby shows only "password"/"private" flags |
-| Operators | Per-session rights from the console (`op <name>`) or `ADMIN_TOKEN`; `/kick`, `/time`, `/save`, `/say`, `/op`, `/deop` |
-| Persistence | Shared world: atomic JSON write + rolling backups, autosave every 30 s, on last leave, and on shutdown |
+| Roster | Live player list with host/op/member badges, player count, round-trip latency and the caller's role |
+| Access | Optional `OPEN_PASSWORD` and/or allowlist, checked before genesis; durable member allowlist edited in the Members overlay; the lobby shows only "password"/"private" flags |
+| Operators | Durable member op grants plus per-session console/`ADMIN_TOKEN` rights; `/kick`, `/time`, `/save`, `/say`, `/op`, `/deop`, `/allow`, `/unallow`, `/members`, `/queue` |
+| Capacity | When the shared world is full, joins wait in a FIFO queue with live positions; stale entries expire after `QUEUE_TTL_MS` |
+| Persistence | SQLite (WAL) world file + per-save snapshots retained 48 h (512 max), autosave every 30 s, on last leave, and on shutdown |
+| Directory | `GET /servers.json` publishes name/mode/players/capacity/queue/flags with no secrets |
 | Saves | `saveGame()` is a no-op while `game.multiplayerActive`; the local slot is never written from a server world |
 | Leaving | Pause menu → *Leave multiplayer room*; the host leaving closes an invite room, a shared world stays open |
 
-### Shared-world access and operators
+### Accounts, access and operators
 
-The shared world is public by default. Two independent gates can be added before launch:
+There are three roles. They change what a player may do, never whether the offline game works.
+
+| Role | How you get it | What it means |
+|---|---|---|
+| **Guest** | Connect without a member token | Anonymous session, normal chat/play rights, cannot be allowlisted or opped durably |
+| **Member** | The lobby generates a random token on first use and keeps it in `localStorage` (`voxelforge.net.member`) | A durable identity: the same token is the same member across tabs, reloads and restarts; can be allowlisted and opped |
+| **Operator** | A member granted `op`, or a guest given session rights via the console/`ADMIN_TOKEN` | Moderation: member overlay, kick/time/save/say and the op commands below |
+
+The server never stores the token: `hello`, `check_open` and `join_open` carry it, and the server
+keeps only its SHA-256 prefix as `member_id`. The member row stores the last display name, the
+allowlist/op flags and timestamps. The **identity chip** in the lobby shows `Guest`, `Member` or
+`Operator` and can switch between guest and member. A token always represents the same member, so
+switching to guest and back restores the same allowlist/op state.
+
+The shared world is public by default. Two gates can be added before launch:
 
 ```bash
 OPEN_PASSWORD=hunter2 OPEN_ALLOWLIST="Ada, Grace" npm run server:open
@@ -77,18 +110,21 @@ OPEN_PASSWORD=hunter2 OPEN_ALLOWLIST="Ada, Grace" npm run server:open
 
 - The password is compared as SHA-256 digests with `timingSafeEqual`; the plaintext never leaves the
   process.
-- The allowlist matches display names case-insensitively. Names are not identities, so the allowlist
-  is a filter for friendly servers, not an account system.
+- The durable allowlist is the `members.allowlisted` flag, edited by ops in the in-game **Members**
+  overlay (add by display name or member id, allow/unallow, op/deop). Grants survive restarts.
+  `OPEN_ALLOWLIST` remains a static env convenience for bootstrapping the first ops.
+- A member passes the allowlist when either flag is set; **op implies allowlisted**. Guests can
+  still enter when no allowlist is configured. The static name list matches case-insensitively and
+  stays a friendly-server filter.
 - Failed password/allowlist attempts share the 5-per-minute per-IP join limiter.
 - The lobby renders the lock flags, a password field, and a Join/Start button. The client performs
   a `check_open` preflight, so a typo is rejected in the lobby instead of after terrain generation.
 
-Operators are **per session**, not a property of a display name (which could be spoofed). An operator
-is created by:
-
-1. the server console (`op <name>`), or
-2. a client claiming `ADMIN_TOKEN` with the `op` message; the browser keeps the token in
-   `sessionStorage` and re-claims it after a reload.
+`ADMIN_TOKEN` is a **session-scoped override**: a client that claims it becomes an operator for that
+socket and also bypasses the member allowlist (but never the password). The browser keeps the token
+in `sessionStorage` and re-claims it after a reload. The console `op <name>` and the overlay's op
+toggle are durable for members and session-scoped for guests. Without an operator account,
+`ADMIN_TOKEN` is the only way into a hosted server whose console you cannot reach.
 
 Operator chat commands:
 
@@ -99,11 +135,15 @@ Operator chat commands:
 | `/time <0-24>` | Set the shared-world sky time and push it to every client |
 | `/save` | Write the shared world to disk immediately |
 | `/say <text>` | Broadcast a system chat line |
-| `/op <name>` / `/deop <name>` | Grant/revoke operator rights for a connected session in this room |
+| `/op <name>` / `/deop <name>` | Grant/revoke operator rights; durable for members |
+| `/allow <name\|id>` / `/unallow <name\|id>` | Add/remove a member from the durable allowlist |
+| `/members` | Count members, allowlisted members and queued players |
+| `/queue` | Show the shared-world queue and capacity |
 
 Server console: `help`, `status`/`players`, `say <text>`, `kick <name> [reason]`,
 `op <name>`, `deop <name>`, `save`, `time <0-24>`, `quit`. The console is line-based and safe to
-pipe from a process manager, and its `kick`/`op`/`deop` search every room.
+pipe from a process manager, and its `kick`/`op`/`deop` search every room. Console `op` on a member
+is durable too.
 
 ### Deliberate limits
 
@@ -179,15 +219,18 @@ concept and no per-group instancing.
 | Capacity | 16–32 concurrent (configurable); queue with position when full |
 | Lifetime | persistent 24/7; the world only ticks while at least one player is connected |
 | Discovery | optional public server list; otherwise address-only |
-| Persistence | SQLite world file + rolling backups every 15 min, 48 h retention |
+| Persistence | SQLite (WAL) world file + snapshots every save, pruned after 48 h |
 | Permissions | guest → member → op; optional allowlist and/or server password |
 | Use cases | a community survival world, a persistent Cinderburst ladder, a shared creative plot world |
 
-**Implemented subset (2026-11-15):** one shard per process (`MODES=open|both`), joins without a code,
-genesis from the first player's descriptor, atomic JSON save with 8 rolling backups, autosave every
-30 s / on last leave / on shutdown, optional password + allowlist gates, per-session operators with
-kick/time/save/say/op commands and a server console. Not yet: SQLite + 48 h retention, a full
-guest/member/op account model, join queue, public server list.
+**Implemented subset (2026-11-19):** one shard per process (`MODES=open|both`), joins without a code,
+genesis from the first player's descriptor, SQLite (WAL) world record + 48 h snapshot retention with
+one-time `open.json` import, autosave every 30 s / on last leave / on shutdown, optional password +
+allowlist gates, durable guest/member/op accounts with a Members overlay, a FIFO join queue with
+positions and stale-entry expiry, per-session `ADMIN_TOKEN` operators plus durable member ops,
+`/kick`, `/time`, `/save`, `/say`, `/op`, `/deop`, `/allow`, `/unallow`, `/members` and `/queue`, and
+`GET /servers.json`. Not yet: multiple shards per process, server-owned simulation, public server
+browser UI.
 
 **The distinction in one line:** *a room creates a world for a group; open world is a world that
 people join.*
@@ -236,8 +279,9 @@ src/
   engine/                ← browser-only: renderer, input, HUD, audio, menus
   net/                   ← NEW: protocol, client transport, prediction
 server/                  ← NEW: node entry point
-  index.mjs              ← ws server, room/shard manager, validation
-  world-store.mjs        ← atomic JSON persistence + rolling backups
+  index.mjs              ← ws server, rooms/shard, members, queue, validation
+  world-store-sqlite.mjs ← live SQLite world/snapshot/member store
+  world-store.mjs        ← legacy JSON store (import source + compatibility tests)
   (protocol stays shared via src/net/protocol.ts)
 ```
 
@@ -262,23 +306,32 @@ Phase 1 ships a JSON envelope that mirrors the binary plan, so the transport can
 touching session logic. Every frame is `{ "t": "<type>", … }`:
 
 ```
-C→S  hello        { protocol, name, version }
-S→C  hello        { protocol, version, playerId, serverTime, modes, openAccess, admin, openWorld }
+C→S  hello        { protocol, name, version, member? }
+S→C  hello        { protocol, version, playerId, serverTime, modes, openAccess, admin, openWorld, member, queue }
 C→S  create_room  { name, world: { templateKey, seed, baseY, skyTime, rules, spawn, edits[] }, settings }
 C→S  join_room    { name, code }
-C→S  check_open   { name, password? }   // gate preflight, no join
+C→S  check_open   { name, password?, member? }   // gate preflight, no join
 S→C  open_ok      { locked, private }
-C→S  join_open    { name, password?, world? }   // world only for genesis
-S→C  room_joined  { room, you: { id, op, spawn, yaw }, world, players[] }
+C→S  join_open    { name, password?, member?, world? }   // world only for genesis
+S→C  room_joined  { room, you: { id, op, member, role, spawn, yaw }, world, players[] }
 S→C  player_joined / player_left / host_changed / room_closed
 C→S  op           { token }             S→C  op      { op, by? }
 C→S  input        { seq, x, y, z, yaw, pitch, moving }
-S→C  snapshot     { tick, players: [{ id, x, y, z, yaw, pitch, moving, host, op }] }
+S→C  snapshot     { tick, players: [{ id, x, y, z, yaw, pitch, moving, host, op, member, role }] }
 C→S  block        { x, y, z, id }
 S→C  block        { x, y, z, id, from }
 C→S  chat         { text }              S→C  chat   { from, name, text, at, system? }
+C→S  queue_leave                        S→C  queued|queue_update { position, size, capacity }
+C→S  member_list                        S→C  member_list { members[], capacity, queue, locked, private }
+C→S  allowlist_add|allowlist_remove { id }
+C→S  member_op    { id, op }
 C→S  settings|kick|leave|ping           S→C  settings|time|error|pong
 ```
+
+`member` is the opaque `localStorage` token; the server hashes it and never echoes it back. `id` in
+the member messages is the stored `member_id` (or a display name, resolved server-side). Member
+messages are operator-only; `queued`/`queue_update` keep the `join_open` promise pending until a
+slot frees or the queue entry expires.
 
 The binary target (still the goal for Phase 2+) is:
 
@@ -304,20 +357,34 @@ Binary target rules:
 
 ### 2.5 Persistence
 
-Invite rooms are in memory only: they die with the host. The shared world is written to disk:
+Invite rooms are in memory only: they die with the host. The shared world and its members live in
+one SQLite database (Node's built-in `node:sqlite`, WAL mode):
 
 ```
 data/
   worlds/
-    open.json                 ← { version, savedAt, createdAt, world, settings, edits[] }
-    backups/
-      open-<timestamp>-<rand>.json
+    open.sqlite               ← live world + snapshots + members
+    open.sqlite-wal / -shm
+    open.json                 ← optional legacy save, imported once and left untouched
 ```
 
-Writes go to `open.json.tmp` and are renamed over the save, with the previous version copied into
-`backups/` first. The store keeps 8 backups (`WORLD_BACKUPS`). Flushes happen every 30 s while dirty,
-when the last player leaves, and on `SIGINT`/`SIGTERM`; a corrupt save is reported and the server
-starts a fresh world rather than crashing.
+| Table | Contents |
+|---|---|
+| `world` | One row: the current `{ version, savedAt, createdAt, world, settings, edits[] }` record and its revision |
+| `world_snapshots` | One row per save, same record plus `saved_at`; the crash-safe history |
+| `members` | `member_id` (SHA-256 prefix of the token), last display name, `allowlisted`, `op`, `created_at`, `last_seen` |
+| `meta` | Schema/migration markers, including the legacy import flag |
+
+Each flush runs in one `BEGIN IMMEDIATE` transaction that updates the live row and appends a
+snapshot. Snapshots older than `WORLD_RETENTION_MS` (48 h) are pruned on write, with a
+`WORLD_SNAPSHOTS` cap (512) as a second safety net. Flushes happen every 30 s while dirty, when the
+last player leaves, and on `SIGINT`/`SIGTERM`; a corrupt database is reported and the server starts a
+fresh world rather than crashing.
+
+On first boot, an existing `open.json` is imported into an empty database and the JSON file is left
+untouched, so an older server can still start against it. `WORLD_FILE` selects the legacy path and
+its `.json` extension is swapped for `.sqlite`; `WORLD_DB` overrides the database path directly.
+Delete the SQLite file to start over.
 
 The larger layout below remains the target for multi-world hosting:
 
@@ -325,15 +392,10 @@ The larger layout below remains the target for multi-world hosting:
 data/
   worlds/
     <worldId>/
-      world.json      ← GameSaveData + { version, createdAt, rules, allowlist }
-      players.json    ← per-player inventory, position, stats
-      backups/<ts>.json
+      world.sqlite    ← GameSaveData + members + snapshots
   rooms/
     <code>.json       ← room metadata + pointer to a world snapshot
 ```
-
-Autosave every 30 s while dirty, on last-player-leave, and on SIGINT. Write to a temp file then
-rename (atomic), keeping the previous version as a backup.
 
 ### 2.6 Security
 
@@ -344,8 +406,15 @@ rename (atomic), keeping the previous version as a backup.
   Phase 1 ships the chat limit and 5 failed joins per IP per minute. Failed shared-world passwords
   and operator tokens use the same per-IP limiter.
 - Shared-world passwords and `ADMIN_TOKEN` are compared by SHA-256 digest with `timingSafeEqual`;
-  the plaintexts stay on the server. Operator rights are per session, so a copied display name
-  cannot inherit them. The name allowlist is a friendly-server filter, not an identity system.
+  the plaintexts stay on the server. Member tokens never reach the database — only a SHA-256 prefix
+  is stored as `member_id`, so a leaked database cannot impersonate a member. Display names are
+  labels, not credentials: durable rights always key off `member_id`, and session rights off the
+  socket. The static name allowlist remains a friendly-server filter.
+- Member tokens are generated client-side, kept in `localStorage`, and treated as bearer secrets:
+  the member list (ids, names, flags) is only sent to operators, while `/servers.json` exposes
+  counts and booleans only.
+- Queue entries keep their place until they are admitted or go quiet for `QUEUE_TTL_MS`; a dropped
+  socket leaves the queue immediately, and admissions are re-checked against live capacity.
 - Server owns damage and drops; the client only renders the result. Not yet — each client still owns
   its own entities.
 - Cap snapshot size per player per tick (drop far entities before dropping nearby ones).
@@ -384,15 +453,16 @@ own entities. The checklist stays the gate for server-authoritative movement, da
 - [x] Room settings and host controls — wire format + server relay; host UI pending
 - [x] One template end-to-end — every template can host; Creative and Survival were QA'd
 
-### Phase 2 — Open World (first slice shipped 2026-11-15)
+### Phase 2 — Open World (shipped 2026-11-19)
 - [x] Singleton shard mode — `MODES=open|both`, one shared world per process
-- [x] Persistent world file, autosave + backups — `server/world-store.mjs`, `data/worlds/open.json`
-- [ ] SQLite world file + 48 h retention
+- [x] Persistent world file, autosave + snapshots — `server/world-store-sqlite.mjs`, `data/worlds/open.sqlite`
+- [x] SQLite world file + 48 h retention — WAL store, 512-snapshot cap, one-time `open.json` import
 - [x] Allowlist / password / op commands — `OPEN_PASSWORD`, `OPEN_ALLOWLIST`, `ADMIN_TOKEN`, console,
-      `/kick`, `/time`, `/save`, `/say`, `/op`, `/deop`
-- [ ] Full guest/member/op account model and a durable allowlist UI
-- [ ] Join queue and capacity handling
-- [ ] Public server-list JSON endpoint (optional)
+      `/kick`, `/time`, `/save`, `/say`, `/op`, `/deop`, `/allow`, `/unallow`, `/members`, `/queue`
+- [x] Full guest/member/op account model and a durable allowlist UI — hashed member tokens,
+      **Members** overlay, durable op grants
+- [x] Join queue and capacity handling — FIFO queue with live positions, `queue_leave`, TTL sweep
+- [x] Public server-list JSON endpoint — `GET /servers.json`
 
 ### Phase 3 — Game modes online
 - [ ] Cinderburst 2–4 player PvP with server-owned fuses and crates
@@ -430,7 +500,7 @@ roughly 2 MB/s outbound at peak, which any small VPS handles.
 |---|---|
 | Phase 0 (core split) | 1–2 weeks |
 | Phase 1 (rooms MVP) — shipped 2026-11-15 as a relay slice | 2–3 weeks |
-| Phase 2 (open world + admin) — shared-world, access-control and operator slices shipped 2026-11-15 | 2 weeks |
+| Phase 2 (open world + admin) — shipped 2026-11-19 | 2 weeks |
 | Phase 3 (online game modes) | 3–4 weeks |
 | Phase 4 (ops polish) | 1 week |
 | **Total to product-grade** | **~2–3 months of focused work** |
@@ -439,8 +509,10 @@ Ship Phase 1 behind a flag first; it validates the protocol before the world-per
 permission work lands.
 
 The shipped Phase 1 is a *relay* MVP: it proves rooms, joins, movement visibility, chat and block
-sync without waiting on the headless core split. The server-authoritative version (Phase 0 + a real
-server tick) is still the target, and the remaining Phase 1 checklist items are tracked in §3.
+sync without waiting on the headless core split. Phase 2 adds the persistent shard, accounts,
+durable moderation and queueing on the same relay protocol. The server-authoritative version
+(Phase 0 + a real server tick) is still the target for Phase 3, and the remaining Phase 1 checklist
+items are tracked in §3.
 
 ---
 
@@ -453,9 +525,11 @@ server tick) is still the target, and the remaining Phase 1 checklist items are 
 - **One shard per template, or one world that changes template?** Recommendation: one shard per
   template key (`open/survival`, `open/creative`), so Cinderburst never fights a survival world
   for space.
-- **Guest identity vs accounts.** Start with a device-bound guest id + optional display name;
-  add accounts only when cross-device saves are requested.
-- **Moderation.** Text chat filter + `/mute` + allowlist is enough for v1.
+- **Guest identity vs accounts.** Resolved for now: a durable random member token in `localStorage`
+  gives a stable identity, and guests stay anonymous. Email/password or cross-device sign-in only
+  when cross-device saves are actually requested.
+- **Moderation.** The members overlay covers allow/unallow and op/deop; a chat filter and `/mute`
+  remain open for v1.1.
 
 ---
 
@@ -466,7 +540,7 @@ server tick) is still the target, and the remaining Phase 1 checklist items are 
 | Core refactor destabilises single-player | Land it in small PRs with the 28-template smoke test as the gate |
 | Snapshot bandwidth blows up with entities | Delta encoding + distance culling; measure early with a bot-filled world |
 | Cheating in PvP | Server-owned sim state; client inputs only |
-| Save corruption on crash | Atomic writes + rolling backups + a `--verify` CLI |
+| Save corruption on crash | SQLite WAL + per-save snapshots + a `--verify` CLI |
 | Two code paths drift | One `GameSaveData` schema, shared types in `src/net/protocol.ts` |
 | Scope creep into "replace single-player" | Section 0 ground rules, enforced in review |
 
@@ -486,8 +560,13 @@ server tick) is still the target, and the remaining Phase 1 checklist items are 
 | 2026-11-15 | Local saves are frozen while attached: `Game.saveGame()` returns early on `multiplayerActive`, so a server world can never overwrite `voxelforge.save.latest`. |
 | 2026-11-15 | Shared world: one shard per process, selected with `MODES=open` or `MODES=both`; rooms stay invite-only and in memory. |
 | 2026-11-15 | Shared-world genesis comes from the first player's descriptor because the server cannot derive a template's `baseY` yet; the saved copy is authoritative afterwards. |
-| 2026-11-15 | Shared world persists as atomic JSON with 8 rolling backups; SQLite and 48 h retention wait for the multi-world layout. |
+| 2026-11-15 | Shared world persists as atomic JSON with 8 rolling backups; SQLite and 48 h retention wait for the multi-world layout. *Superseded 2026-11-19.* |
 | 2026-11-15 | Shared-world access is optional and checked **before** genesis: `OPEN_PASSWORD` plus a comma-separated, case-insensitive `OPEN_ALLOWLIST`. Secrets are compared as SHA-256 digests with `timingSafeEqual`, and failed gate attempts share the join limiter. |
 | 2026-11-15 | Operators are per session, never name-based: the console can `op <name>`, or a client can claim `ADMIN_TOKEN`. The token lives in `sessionStorage` and is re-claimed after a reload. |
 | 2026-11-15 | Operator chat commands are `/help`, `/kick`, `/time`, `/save`, `/say`, `/op`, `/deop`; the same actions exist on the stdin console. `/time` and `/save` apply to the shared world only. |
 | 2026-11-15 | The lobby preflights the gate with `check_open`, so a wrong password is rejected before terrain generation. If two players race genesis, the server's saved descriptor wins and the losing client regenerates. |
+| 2026-11-19 | Member identity is a random client token in `localStorage`; the server stores only its SHA-256 prefix as `member_id`. No token means guest. A token is the same member across tabs, reloads and server restarts. |
+| 2026-11-19 | The allowlist and op grants are durable rows in SQLite, edited from the **Members** overlay; op implies allowlisted. `ADMIN_TOKEN` stays a session-scoped override that bypasses the allowlist but never the password, and console `op` is durable for members. |
+| 2026-11-19 | The shared world moved from atomic JSON + rolling backups to one SQLite WAL database holding `world`, `world_snapshots`, `members` and `meta`. Snapshots are kept 48 h (512 max) and an existing `open.json` is imported once, then left untouched. |
+| 2026-11-19 | Shared capacity defaults to 16 and can be raised to 32; invite rooms keep their 8-player default. A full shard puts joins in a FIFO queue (`queued`/`queue_update`), keeps the join promise pending, and expires entries after `QUEUE_TTL_MS`. |
+| 2026-11-19 | `GET /servers.json` publishes only name, version, mode, player/queue counts, capacity, template key and password/allowlist booleans; member names, ids and tokens stay operator-only. |
