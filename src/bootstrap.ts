@@ -1,5 +1,6 @@
 import { Menus } from './engine/game/Menus';
 import { Game, type GameSaveData } from './engine/game/Game';
+import { projectStore } from './engine/game/ProjectStore';
 import { getTemplate } from './content/Templates';
 import { CommandAPI } from './engine/ai/CommandAPI';
 import { McpBridge, loadMcpSettings, setSharedBridge } from './engine/ai/McpBridge';
@@ -57,6 +58,18 @@ export function boot(): VoxelForgeRuntime {
       onContinue: () => {
         void game.continueLatest();
       },
+      onLibrary: () => {
+        void menus.openLibrary({
+          onOpen: (id) => {
+            menus.closeModal();
+            void game.openProject(id);
+          },
+          onImport: (file) => {
+            menus.closeModal();
+            void game.studioImportProject(file);
+          },
+        });
+      },
       onSettings: () => {
         menus.openSettings(game.settings, (settings) => game.applySettings(settings));
       },
@@ -89,6 +102,8 @@ export function boot(): VoxelForgeRuntime {
     void game.launch(template, embedded.save ?? undefined);
   } else {
     openMainMenu();
+    // One-time upgrade of legacy `voxelforge.project.*` named saves.
+    void projectStore.migrateLegacyProjects();
     const invitedRoom = new URLSearchParams(window.location.search).get('room');
     if (multiplayer && invitedRoom) multiplayer.openLobby(invitedRoom);
   }

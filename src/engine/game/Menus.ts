@@ -1,7 +1,8 @@
 import { TEMPLATES, difficultyLabel, type GameTemplate } from '../../content/Templates';
 import { itemIcon, itemName } from '../../content/Recipes';
 import { getAsset } from '../../content/Models';
-import { formatClock, escapeHtml } from '../core/Utils';
+import { formatClock, escapeHtml, downloadFile } from '../core/Utils';
+import { projectStore, type ProjectSummary } from './ProjectStore';
 import type { GameEntity } from '../entities/EntityManager';
 import type { TextureAtlas } from '../render/TextureAtlas';
 import type { Inventory } from './Inventory';
@@ -53,6 +54,7 @@ export function saveSettings(settings: GameSettings): void {
 interface SaveSummary {
   template: string;
   templateName: string;
+  projectName: string;
   day: number;
   playTime: number;
   savedAt: number;
@@ -67,6 +69,7 @@ function readSaveSummary(): SaveSummary | null {
     return {
       template: data.templateKey ?? 'creative',
       templateName: data.templateName ?? 'Saved World',
+      projectName: data.projectName ?? data.templateName ?? 'Saved World',
       day: data.dayCount ?? 1,
       playTime: data.stats?.playTime ?? 0,
       savedAt: data.savedAt ?? Date.now(),
@@ -82,9 +85,16 @@ export interface MainMenuCallbacks {
   onContinue: () => void;
   onSettings: () => void;
   onGuide: () => void;
+  /** Opens the saved-world library. */
+  onLibrary?: () => void;
   /** Only supplied when a multiplayer server URL is configured. */
   onMultiplayer?: () => void;
   multiplayerNote?: string;
+}
+
+export interface LibraryOptions {
+  onOpen: (id: string) => void;
+  onImport?: (file: File) => void;
 }
 
 export interface PauseCallbacks {
@@ -205,7 +215,8 @@ export class Menus {
               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
               Play Creative Sandbox
             </button>
-            ${save ? `<button class="btn gold" data-menu="continue">Continue · ${escapeHtml(save.templateName)}</button>` : ''}
+            ${save ? `<button class="btn gold" data-menu="continue">Continue · ${escapeHtml(save.projectName || save.templateName)}</button>` : ''}
+            <button class="btn ghost" data-menu="library">My worlds <span class="pill" data-library-count>0</span></button>
             ${callbacks.onMultiplayer ? `<button class="btn blue" data-menu="multiplayer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm10 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 19c0-2.5 2-4.5 4.5-4.5s4.5 2 4.5 4.5H2.5zm10.2 0c.2-1.2.7-2.3 1.5-3.1A6.4 6.4 0 0 1 19 14.5c2.5 0 4.5 2 4.5 4.5h-10.8z"/></svg>Multiplayer${callbacks.multiplayerNote ? ` · ${escapeHtml(callbacks.multiplayerNote)}` : ''}</button>` : ''}
             <button class="btn ghost" data-menu="guide">How to play</button>
           </div>
@@ -253,6 +264,7 @@ export class Menus {
     `;
     this.el.appendChild(main);
     this.mainEl = main;
+    void this.refreshLibraryCount();
 
     main.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest('[data-menu]') as HTMLElement | null;
@@ -261,6 +273,7 @@ export class Menus {
         if (action === 'settings') callbacks.onSettings();
         else if (action === 'guide') callbacks.onGuide();
         else if (action === 'continue') callbacks.onContinue();
+        else if (action === 'library') callbacks.onLibrary?.();
         else if (action === 'multiplayer') callbacks.onMultiplayer?.();
         else if (action === 'quickplay') callbacks.onStart(TEMPLATES[0]);
         event.preventDefault();
@@ -299,7 +312,7 @@ export class Menus {
       <div class="tc-top">
         <div class="tc-icon" style="color:#b8f68d;border-color:#5c8d44;background:linear-gradient(145deg,#33562a,#0b1319)">▸</div>
         <div style="min-width:0;flex:1">
-          <div class="tc-title">${escapeHtml(save.templateName)}</div>
+          <div class="tc-title">${escapeHtml(save.projectName || save.templateName)}</div>
           <div class="tc-sub">Saved world · level ${save.level}</div>
         </div>
         <span class="pill green">Continue</span>
@@ -315,6 +328,158 @@ export class Menus {
   hideMain(): void {
     this.mainEl?.remove();
     this.mainEl = undefined;
+  }
+
+  /** Keep the My worlds badge and Continue card in sync after a library change. */
+  private async refreshLibraryCount(): Promise<void> {
+    try {
+      await projectStore.migrateLegacyProjects();
+    } catch {
+      /* IndexedDB unavailable; the latest-save mirror still works */
+    }
+    const projects = await projectStore.listProjects();
+    const badge = this.mainEl?.querySelector<HTMLElement>('[data-library-count]');
+    if (badge) badge.textContent = String(projects.length);
+    this.syncContinueCard();
+  }
+
+  private syncContinueCard(): void {
+    const grid = this.mainEl?.querySelector('.template-grid');
+    if (!grid) return;
+    const summary = readSaveSummary();
+    const existing = grid.querySelector('.continue-card');
+    const button = this.mainEl?.querySelector<HTMLElement>('[data-menu="continue"]');
+    if (!summary) {
+      existing?.remove();
+      button?.remove();
+      return;
+    }
+    const label = `Continue · ${summary.projectName || summary.templateName}`;
+    if (existing) existing.outerHTML = this.continueCard(summary);
+    else grid.insertAdjacentHTML('afterbegin', this.continueCard(summary));
+    if (button) button.textContent = label;
+    else this.mainEl?.querySelector('.hero-actions')?.insertAdjacentHTML('beforeend', `<button class="btn gold" data-menu="continue">${escapeHtml(label)}</button>`);
+  }
+
+  async openLibrary(options: LibraryOptions): Promise<void> {
+    const overlay = this.openModal(`
+      <div class="modal wide" style="width:min(900px,calc(100vw - 32px))">
+        <div class="modal-head">
+          <div><h3>My worlds</h3><div class="sub">Saved in this browser · IndexedDB project library</div></div>
+          <div class="spacer"></div>
+          <button class="btn ghost small" data-world-import>Import project</button>
+          <button class="close-x" data-library-close>✕</button>
+        </div>
+        <div class="modal-body" data-world-body>
+          <div class="world-empty">Loading saved worlds…</div>
+        </div>
+        <div class="modal-foot">
+          <span class="muted tiny" data-world-status>Worlds autosave every 90 seconds while you play.</span>
+          <div class="spacer"></div>
+          <button class="btn primary" data-library-close>Done</button>
+        </div>
+      </div>
+    `);
+    const body = overlay.querySelector<HTMLElement>('[data-world-body]');
+    const status = overlay.querySelector<HTMLElement>('[data-world-status]');
+    if (!body) return;
+    const setStatus = (message: string) => {
+      if (status) status.textContent = message;
+    };
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.style.display = 'none';
+    overlay.querySelector('.modal')?.appendChild(fileInput);
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (!file || !options.onImport) return;
+      this.closeModal();
+      options.onImport(file);
+    });
+    overlay.querySelector('[data-world-import]')?.addEventListener('click', () => fileInput.click());
+
+    const paint = (projects: ProjectSummary[]) => {
+      if (this.modalEl !== overlay) return;
+      if (projects.length === 0) {
+        body.innerHTML = `
+          <div class="world-empty">
+            <b>No saved worlds yet.</b>
+            <span>Start a template and the world will appear here after the first save, or import a <code>.voxelforge.json</code> project.</span>
+          </div>`;
+        return;
+      }
+      body.innerHTML = projects.map((project) => `
+        <div class="world-row">
+          <div class="world-main">
+            <div class="world-title">${escapeHtml(project.name)} <span class="pill blue">${escapeHtml(project.templateName)}</span></div>
+            <div class="world-meta">Day ${project.dayCount} · ${formatClock(project.playTime)} played · level ${project.level} · ${project.editCount} edits</div>
+          </div>
+          <div class="world-date">${new Date(project.updatedAt).toLocaleString()}</div>
+          <div class="world-actions">
+            <button class="btn primary small" data-world-open="${escapeHtml(project.id)}">Open</button>
+            <button class="btn ghost small" data-world-export="${escapeHtml(project.id)}">Export</button>
+            <button class="btn ghost small danger" data-world-delete="${escapeHtml(project.id)}">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    };
+
+    try {
+      await projectStore.migrateLegacyProjects();
+    } catch {
+      /* ignore migration failures; existing library rows still list */
+    }
+    let projects = await projectStore.listProjects();
+    paint(projects);
+
+    overlay.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('[data-library-close]')) {
+        this.closeModal();
+        return;
+      }
+      const open = target.closest<HTMLElement>('[data-world-open]');
+      if (open?.dataset.worldOpen) {
+        options.onOpen(open.dataset.worldOpen);
+        return;
+      }
+      const exportButton = target.closest<HTMLElement>('[data-world-export]');
+      if (exportButton?.dataset.worldExport) {
+        const id = exportButton.dataset.worldExport;
+        void (async () => {
+          const data = await projectStore.loadProject(id);
+          if (!data) {
+            setStatus('That saved world could not be read.');
+            return;
+          }
+          const safe = (data.projectName || data.templateName || 'voxelforge-project')
+            .replace(/[^a-z0-9_-]+/gi, '_').toLowerCase() || 'voxelforge-project';
+          downloadFile(`${safe}.voxelforge.json`, JSON.stringify(data));
+          setStatus(`Exported ${safe}.voxelforge.json`);
+        })();
+        return;
+      }
+      const deleteButton = target.closest<HTMLElement>('[data-world-delete]');
+      if (deleteButton?.dataset.worldDelete) {
+        const id = deleteButton.dataset.worldDelete;
+        const project = projects.find((entry) => entry.id === id);
+        const name = project?.name ?? 'this world';
+        if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return;
+        void (async () => {
+          const ok = await projectStore.deleteProject(id);
+          if (!ok) {
+            setStatus('Delete failed. The world is unchanged.');
+            return;
+          }
+          projects = await projectStore.listProjects();
+          paint(projects);
+          setStatus(`Deleted "${name}".`);
+          void this.refreshLibraryCount();
+        })();
+      }
+    });
   }
 
   showLoading(templateName: string, subtitle: string): void {

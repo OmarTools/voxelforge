@@ -1,6 +1,23 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Saved-world library** (`engine/game/ProjectStore.ts`, `engine/game/Menus.ts`,
+  `engine/game/Game.ts`, `engine/game/StudioUI.ts`, `style.css`): named worlds now live in
+  IndexedDB with separate metadata and payload stores, so **My worlds** can list, reopen,
+  export and delete them without parsing every save. The main menu shows a live count and
+  the Continue card uses the project name. Studio **Save** updates the active project
+  (renaming it in place), **Save As** / `Ctrl+Shift+S` forks a copy, and imports always
+  create a new entry. `voxelforge.save.latest` stays as the synchronous boot mirror and
+  fallback; deleting the project behind it clears the mirror so Continue cannot resurrect
+  a deleted world. Legacy `voxelforge.project.*` keys migrate automatically once, and the
+  90-second autosave (skipped in multiplayer) now updates the library too.
+- **Save normalization** (`engine/game/SaveData.ts`, `tests/savedata.test.ts`): every save
+  source — latest mirror, IndexedDB and imported `.voxelforge.json` — passes through one
+  validator that rebuilds defaults and clamps edits, entity keys/positions/health, player
+  vitals and inventory stacks, stats, objectives, counters, quests, waves, checkpoints,
+  respawn, studio props/assets, camera and vehicle state, with collection-size caps.
+  Malformed files return `null` with a friendly error instead of throwing during world
+  generation; `version` is now 4 with optional `projectId`, `createdAt` and `updatedAt`.
 - **Game feel** (`engine/game/Player.ts`, `engine/game/Game.ts`): coyote time (110 ms)
   and a 130 ms jump buffer make platforming forgiving; jumps, landings and damage drive
   a squash/stretch spring on the avatar; landed hits briefly slow the simulation

@@ -182,6 +182,7 @@ export class StudioUI {
           <button class="btn ghost small" data-action="undo" title="Undo (Ctrl+Z)">↶</button>
           <button class="btn ghost small" data-action="redo" title="Redo (Ctrl+Y)">↷</button>
           <button class="btn ghost small" data-action="save" title="Save project (Ctrl+S)">Save</button>
+          <button class="btn ghost small" data-action="save-as" title="Save a copy with a new name (Ctrl+Shift+S)">Save As</button>
           <button class="btn ghost small" data-action="export" title="Export project JSON (Ctrl+E)">Export</button>
           <button class="btn ghost small" data-action="import-project" title="Open a .voxelforge.json project">Import</button>
           <button class="btn ghost small" data-action="scripts" title="Open the visual + text script editor">Scripts</button>
@@ -491,6 +492,7 @@ export class StudioUI {
       if (action === 'undo') this.game.studioUndo();
       else if (action === 'redo') this.game.studioRedo();
       else if (action === 'save') this.saveProject();
+      else if (action === 'save-as') this.saveProjectAs();
       else if (action === 'export') this.exportProject();
       else if (action === 'import-project') this.projectFileInput.click();
       else if (action === 'scripts') {
@@ -697,7 +699,8 @@ export class StudioUI {
     }
     if (mod && event.code === 'KeyS') {
       event.preventDefault();
-      this.saveProject();
+      if (event.shiftKey) this.saveProjectAs();
+      else this.saveProject();
       return;
     }
     if (mod && event.code === 'KeyE') {
@@ -1302,6 +1305,23 @@ export class StudioUI {
     this.projectName = name;
     this.game.projectName = name;
     this.game.studioSaveProject(name);
+    this.updateStatus();
+  }
+
+  private saveProjectAs(): void {
+    const current = (this.projectName || this.game.template.name).trim() || 'Project';
+    const suggestion = `${current} Copy`;
+    let name = suggestion;
+    try {
+      const answer = window.prompt('Save a copy as', suggestion);
+      if (answer === null) return;
+      name = answer.trim() || suggestion;
+    } catch {
+      // Prompt unavailable (embedded webview); fall back to the suggested name.
+    }
+    this.projectName = name;
+    this.game.projectName = name;
+    this.game.studioSaveProject(name, true);
     this.updateStatus();
   }
 

@@ -152,6 +152,18 @@ Acceptance: server tests cover accounts, retention and queueing; a full shard qu
 instead of erroring; a restart keeps the world and members; the JSON endpoint leaks
 nothing sensitive.
 
+## 6. Blockwright adoption
+From the audit of `C:\Users\aottw\Downloads\voxelforgenew`. Full rationale, non-goals and
+acceptance criteria live in `docs/blockwright-roadmap.md`.
+
+- [x] **Slice A — persistence (P1 + P4)**: IndexedDB saved-world library, My worlds menu,
+      studio Save/Save As, one-time legacy migration, and a single save normalizer used by
+      the latest mirror, library loads and imports. Tests in `tests/savedata.test.ts`.
+- [ ] **Slice B — input/build feedback (P2 + P3 + P5)**: gamepad support, block outline +
+      placement ghost + middle-click pick, and a touch-mode Auto/On/Off setting.
+- [ ] **Slice C — discovery/interop (P6 + P7)**: template genre filter/search, optional
+      Java/Bedrock model import and a shared model library.
+
 ---
 
 ## Order
@@ -161,6 +173,7 @@ nothing sensitive.
 3. Behavior presets + mounts
 4. Model workbench
 5. Multiplayer Phase 2 remainder
+6. Blockwright adoption: Slice A → B → C (see `docs/blockwright-roadmap.md`)
 
 ## Verification per slice
 

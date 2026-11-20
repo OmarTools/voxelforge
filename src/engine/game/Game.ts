@@ -42,6 +42,8 @@ import { loadBlockbenchModel } from '../blockbench/BBModelLoader';
 import { ITEM_BY_KEY, itemOrNull, type Station } from '../../content/Recipes';
 import { entityDef, HOSTILE_KEYS } from '../../content/EntityTypes';
 import { clamp, downloadFile, readFileAsText, uuid } from '../core/Utils';
+import { projectStore } from './ProjectStore';
+import { SAVE_VERSION, normalizeSaveData } from './SaveData';
 
 export type StudioTool = 'select' | 'paint' | 'erase' | 'prefab' | 'prop' | 'entity' | 'pan';
 
@@ -178,6 +180,10 @@ export interface GameSaveData {
   victoryShown: boolean;
   savedAt: number;
   projectName?: string;
+  /** Stable id in the local IndexedDB project library. */
+  projectId?: string;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 /**
@@ -210,7 +216,6 @@ interface StudioCommand {
 }
 
 const SAVE_KEY = 'voxelforge.save.latest';
-const PROJECT_PREFIX = 'voxelforge.project.';
 const GRAVITY_PLAYER_REACH = 6;
 
 const DIFFICULTY_SCALE: Record<string, number> = {
@@ -225,9 +230,7 @@ export function readLatestSave(): GameSaveData | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
-    const data = JSON.parse(raw) as GameSaveData;
-    if (!data || typeof data !== 'object' || !data.templateKey) return null;
-    return data;
+    return normalizeSaveData(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -270,6 +273,9 @@ export class Game {
   baseY = 32;
   seed = 0;
   projectName = 'Untitled Project';
+  /** Library identity for the active world; assigned on the first save. */
+  projectId: string | null = null;
+  projectCreatedAt = 0;
   rules: WorldRules = { ...this.template.rules };
 
   uiOpen = false;
@@ -326,6 +332,8 @@ export class Game {
   private victoryTimer = 0;
   private raceFinishTimer = 0;
   private autosaveTimer = 0;
+  /** Bumped whenever a session ends, so stale async saves cannot adopt a new world. */
+  private sessionSerial = 0;
   /** Set once an autosave has failed so the player is warned exactly once, not every 90 s. */
   private autosaveFailureWarned = false;
   private mobTimer = 24;
@@ -675,13 +683,27 @@ export class Game {
   }
 
   async continueLatest(): Promise<void> {
-    const save = readLatestSave();
+    const stored = await projectStore.latestProject();
+    const mirror = readLatestSave();
+    const storedAt = stored ? stored.updatedAt ?? stored.savedAt ?? 0 : -1;
+    const mirrorAt = mirror?.savedAt ?? -1;
+    const save = storedAt >= mirrorAt ? stored : mirror;
     if (!save) {
       this.toast('No saved world found.', 'warn');
       return;
     }
     const template = getTemplate(save.templateKey);
     await this.launch(template, save);
+  }
+
+  /** Open a world from the local IndexedDB library. */
+  async openProject(id: string): Promise<void> {
+    const save = await projectStore.loadProject(id);
+    if (!save) {
+      this.toast('That saved world could not be opened.', 'bad');
+      return;
+    }
+    await this.launch(getTemplate(save.templateKey), save);
   }
 
   restart(): void {
@@ -706,6 +728,8 @@ export class Game {
     this.rules = { ...template.rules, ...(save?.rules ?? {}), ...(worldInit?.rules ?? {}) };
     this.seed = worldInit?.seed ?? save?.seed ?? Math.floor(Math.random() * 1_000_000_000);
     this.projectName = save?.projectName ?? template.name;
+    this.projectId = save?.projectId ?? null;
+    this.projectCreatedAt = save?.createdAt ?? 0;
     this.dayCount = save?.dayCount ?? 1;
     this.stats = save?.stats ? { ...save.stats } : { kills: 0, blocksMined: 0, blocksPlaced: 0, deaths: 0, damageDealt: 0, distance: 0, playTime: 0 };
     this.stats.playTime = this.stats.playTime || 0;
@@ -2323,6 +2347,9 @@ export class Game {
   // ------------------------------------------------------------------- saving
 
   buildProjectData(): GameSaveData {
+    const savedAt = Date.now();
+    if (!this.projectId) this.projectId = uuid();
+    if (!this.projectCreatedAt) this.projectCreatedAt = savedAt;
     const objectives: Record<string, { progress: number; done: boolean }> = {};
     for (const objective of this.objectives) objectives[objective.def.id] = { progress: objective.progress, done: objective.done };
     const quests: GameSaveData['quests'] = {};
@@ -2332,7 +2359,7 @@ export class Game {
       quests[id] = { active: state.active, complete: state.complete, turnedIn: state.turnedIn, objectives: obj };
     }
     return {
-      version: 3,
+      version: SAVE_VERSION,
       templateKey: this.template.key,
       templateName: this.template.name,
       seed: this.seed,
@@ -2393,8 +2420,11 @@ export class Game {
         assets: this.studioAssets.map((asset) => ({ key: asset.key, name: asset.name, source: asset.source })),
       },
       victoryShown: this.victoryShown,
-      savedAt: Date.now(),
+      savedAt,
       projectName: this.projectName,
+      projectId: this.projectId,
+      createdAt: this.projectCreatedAt,
+      updatedAt: savedAt,
       scripts: this.scripts ? this.scripts.getProject() : emptyScriptProject(),
       cameraMode: this.cameraMode,
       vehicle: { enabled: this.player?.vehicleMode ?? false, style: this.vehicleStyle },
@@ -2438,6 +2468,10 @@ export class Game {
     data.dayCount = 1;
     data.victoryShown = false;
     data.savedAt = Date.now();
+    // A published copy is a fresh start, not a link back to this browser's library.
+    delete data.projectId;
+    delete data.createdAt;
+    delete data.updatedAt;
     return data;
   }
 
@@ -2445,21 +2479,54 @@ export class Game {
     // Server worlds are owned by the room, never by this browser's local save.
     if (this.multiplayerActive) return;
     if (!this.started || !this.world || !this.player) return;
+    let data: GameSaveData;
     try {
-      const data = this.buildProjectData();
-      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-      this.autosaveFailureWarned = false;
-      if (showToast) this.toast('World saved to this browser.', 'good');
+      data = this.buildProjectData();
     } catch (error) {
       console.error(error);
-      if (showToast) {
-        this.toast('Save failed — browser storage may be full.', 'bad');
-      } else if (!this.autosaveFailureWarned) {
-        // Autosaves are silent on success, so a failure must not be silent too.
-        this.autosaveFailureWarned = true;
-        this.toast('Autosave failed — browser storage is full. Export your world to keep your progress.', 'warn');
-      }
+      if (showToast) this.toast('Save failed — browser storage may be full.', 'bad');
+      return;
     }
+    const serial = this.sessionSerial;
+
+    // The synchronous mirror keeps boot and the Continue card working even when
+    // IndexedDB is unavailable or the payload is larger than the localStorage cap.
+    let mirrored = false;
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+      mirrored = true;
+    } catch (error) {
+      console.error(error);
+    }
+
+    void projectStore.saveProject(data, { id: data.projectId, createdAt: data.createdAt })
+      .then((summary) => {
+        if (serial !== this.sessionSerial) return;
+        if (summary) {
+          this.projectId = summary.id;
+          this.projectCreatedAt = summary.createdAt;
+          this.autosaveFailureWarned = false;
+          if (!mirrored) {
+            // The library succeeded; refresh the boot mirror with the real id.
+            try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...data, projectId: summary.id, createdAt: summary.createdAt })); } catch { /* payload too large */ }
+          }
+          if (showToast) this.toast(`Project "${summary.name}" saved.`, 'good');
+        } else if (mirrored) {
+          this.autosaveFailureWarned = false;
+          if (showToast) this.toast('World saved to this browser.', 'good');
+        } else if (showToast) {
+          this.toast('Save failed — browser storage may be full.', 'bad');
+        } else if (!this.autosaveFailureWarned) {
+          // Autosaves are silent on success, so a failure must not be silent too.
+          this.autosaveFailureWarned = true;
+          this.toast('Autosave failed — browser storage is full. Export your world to keep your progress.', 'warn');
+        }
+      })
+      .catch((error) => {
+        console.error(error);
+        if (serial !== this.sessionSerial) return;
+        if (showToast) this.toast(mirrored ? 'World saved to this browser.' : 'Save failed — browser storage may be full.', mirrored ? 'good' : 'bad');
+      });
   }
 
   /** Apply a block edit relayed from another player. Never recorded or echoed. */
@@ -2485,6 +2552,7 @@ export class Game {
   }
 
   private endSession(): void {
+    this.sessionSerial++;
     this.started = false;
     this.paused = false;
     this.ended = false;
@@ -3301,15 +3369,45 @@ export class Game {
     }
   }
 
-  studioSaveProject(name: string): boolean {
+  studioSaveProject(name: string, asNew = false): boolean {
     if (!this.started) return false;
+    const clean = (name || this.template.name).trim().slice(0, 120) || this.template.name;
     try {
-      this.projectName = name;
+      this.projectName = clean;
+      // "Save As" forks the world; plain Save updates the current library row,
+      // including a rename typed into the project field.
+      if (asNew) {
+        this.projectId = null;
+        this.projectCreatedAt = 0;
+      }
       const data = this.buildProjectData();
-      data.projectName = name;
-      localStorage.setItem(`${PROJECT_PREFIX}${name}`, JSON.stringify(data));
-      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-      this.toast(`Project "${name}" saved.`, 'good');
+      data.projectName = clean;
+      const serial = this.sessionSerial;
+      let mirrored = false;
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+        mirrored = true;
+      } catch (error) {
+        console.error(error);
+      }
+      void projectStore.saveProject(data, { id: data.projectId, createdAt: data.createdAt })
+        .then((summary) => {
+          if (serial !== this.sessionSerial) return;
+          if (summary) {
+            this.projectId = summary.id;
+            this.projectCreatedAt = summary.createdAt;
+            this.toast(asNew ? `Project "${summary.name}" saved as a copy.` : `Project "${summary.name}" saved.`, 'good');
+          } else if (mirrored) {
+            this.toast(`Project "${clean}" saved to this browser.`, 'good');
+          } else {
+            this.toast('Project save failed — storage may be full.', 'bad');
+          }
+        })
+        .catch((error) => {
+          console.error(error);
+          if (serial !== this.sessionSerial) return;
+          this.toast(mirrored ? `Project "${clean}" saved to this browser.` : 'Project save failed — storage may be full.', mirrored ? 'good' : 'bad');
+        });
       return true;
     } catch (error) {
       console.error(error);
@@ -3322,6 +3420,10 @@ export class Game {
     this.projectName = name;
     const data = this.buildProjectData();
     data.projectName = name;
+    // Exported files start a new library entry when imported back in.
+    delete data.projectId;
+    delete data.createdAt;
+    delete data.updatedAt;
     const safe = name.replace(/[^a-z0-9_-]+/gi, '_').toLowerCase() || 'voxelforge-project';
     downloadFile(`${safe}.voxelforge.json`, JSON.stringify(data));
     this.toast(`Exported ${safe}.voxelforge.json`, 'good');
@@ -3330,11 +3432,23 @@ export class Game {
   async studioImportProject(file: File): Promise<void> {
     try {
       const text = await readFileAsText(file);
-      const data = JSON.parse(text) as GameSaveData;
-      if (!data || typeof data !== 'object' || !data.templateKey) throw new Error('Invalid project');
+      const data = normalizeSaveData(JSON.parse(text));
+      if (!data) throw new Error('Invalid project');
+      // Imports are copies: never overwrite the library project they came from.
+      delete data.projectId;
+      delete data.createdAt;
+      delete data.updatedAt;
       const template = getTemplate(data.templateKey);
       await this.launch(template, data);
-      if (this.started && !this.studioOpen) this.openStudio();
+      if (!this.started) return;
+      const serial = this.sessionSerial;
+      const summary = await projectStore.saveProject(data, { createdAt: Date.now() });
+      if (summary && serial === this.sessionSerial) {
+        this.projectId = summary.id;
+        this.projectCreatedAt = summary.createdAt;
+        this.toast(`Imported "${summary.name}" into My worlds.`, 'good');
+      }
+      if (!this.studioOpen) this.openStudio();
     } catch (error) {
       console.error(error);
       this.toast('That file is not a VoxelForge project.', 'bad');
