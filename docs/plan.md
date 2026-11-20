@@ -159,10 +159,20 @@ acceptance criteria live in `docs/blockwright-roadmap.md`.
 - [x] **Slice A — persistence (P1 + P4)**: IndexedDB saved-world library, My worlds menu,
       studio Save/Save As, one-time legacy migration, and a single save normalizer used by
       the latest mirror, library loads and imports. Tests in `tests/savedata.test.ts`.
-- [ ] **Slice B — input/build feedback (P2 + P3 + P5)**: gamepad support, block outline +
+- [x] **Slice B — input/build feedback (P2 + P3 + P5)**: gamepad support, block outline +
       placement ghost + middle-click pick, and a touch-mode Auto/On/Off setting.
+      Tests in `tests/gamepad.test.ts`.
 - [ ] **Slice C — discovery/interop (P6 + P7)**: template genre filter/search, optional
       Java/Bedrock model import and a shared model library.
+
+Notes: `engine/core/Gamepad.ts` is a pure standard-layout mapping (radial deadzone,
+trigger thresholds, button fallbacks); `Input` polls it into the existing virtual
+keys/mouse/look state so no gameplay code gained a second input path. Keyboard and mouse
+events clear `usingPad` and always win; hints switch to pad glyphs on the last used
+device. Play-mode targeting lives in `engine/game/BlockTarget.ts`; `Game.placeBlock` and
+the ghost now share `placementCellFor`, and pick-block (middle-click or pad Y) follows
+creative refill / survival carried-stack rules. Touch mode is `auto | on | off` in
+settings, applied at runtime by `TouchControls.setMode`; `?touch=1/0` still overrides it.
 
 ---
 

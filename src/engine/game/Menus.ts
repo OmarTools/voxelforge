@@ -18,6 +18,10 @@ export interface GameSettings {
   invertY: boolean;
   showHints: boolean;
   cameraShake: boolean;
+  /** Auto-detect touch controls, or force them on/off. `?touch=` still wins. */
+  touchMode: 'auto' | 'on' | 'off';
+  /** Poll connected gamepads; keyboard and mouse always keep working. */
+  gamepad: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -31,13 +35,18 @@ export const DEFAULT_SETTINGS: GameSettings = {
   invertY: false,
   showHints: true,
   cameraShake: true,
+  touchMode: 'auto',
+  gamepad: true,
 };
 
 export function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem('voxelforge.settings');
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } as GameSettings;
+    const merged = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<GameSettings>) };
+    if (merged.touchMode !== 'auto' && merged.touchMode !== 'on' && merged.touchMode !== 'off') merged.touchMode = 'auto';
+    if (typeof merged.gamepad !== 'boolean') merged.gamepad = DEFAULT_SETTINGS.gamepad;
+    return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -674,6 +683,17 @@ export class Menus {
     const overlay = document.createElement('div');
     overlay.className = 'overlay';
     const s = { ...settings };
+    let padNote = 'No gamepad detected. Connect a controller and it is picked up automatically.';
+    try {
+      for (const pad of navigator.getGamepads?.() ?? []) {
+        if (pad?.connected) {
+          padNote = `Connected: ${pad.id.slice(0, 72)}`;
+          break;
+        }
+      }
+    } catch {
+      /* gamepad API unavailable */
+    }
     overlay.innerHTML = `
       <div class="modal wide" style="width:min(780px,calc(100vw - 32px))">
         <div class="modal-head">
@@ -718,6 +738,17 @@ export class Menus {
               <label class="toggle"><input type="checkbox" data-setting="music" ${s.music ? 'checked' : ''}/> Ambient music</label>
               <label class="toggle" style="margin-top:9px"><input type="checkbox" data-setting="sfx" ${s.sfx ? 'checked' : ''}/> Sound effects</label>
               <label class="toggle" style="margin-top:9px"><input type="checkbox" data-setting="invertY" ${s.invertY ? 'checked' : ''}/> Invert mouse Y</label>
+              <div class="field" style="margin-top:12px">
+                <label>Touch controls</label>
+                <select class="input" data-setting="touchMode">
+                  <option value="auto" ${s.touchMode === 'auto' ? 'selected' : ''}>Auto-detect</option>
+                  <option value="on" ${s.touchMode === 'on' ? 'selected' : ''}>Always on</option>
+                  <option value="off" ${s.touchMode === 'off' ? 'selected' : ''}>Always off</option>
+                </select>
+                <div class="tiny muted" style="margin-top:4px">Auto shows on-screen controls on phones and tablets. A <code>?touch=1</code> or <code>?touch=0</code> link overrides this for one session.</div>
+              </div>
+              <label class="toggle" style="margin-top:9px"><input type="checkbox" data-setting="gamepad" ${s.gamepad ? 'checked' : ''}/> Gamepad support</label>
+              <div class="tiny muted" style="margin-top:4px">${escapeHtml(padNote)} · Left stick moves, right stick looks, A jumps, LT mines, RT places, X opens inventory, Y picks the targeted block, LB/RB switch slots, Back cycles the camera and Start pauses.</div>
               <div class="divider"></div>
               <div class="muted tiny" style="line-height:1.8">Settings are saved to this browser. Lower render distance and resolution on integrated GPUs for a smoother frame rate.</div>
             </div>
@@ -748,7 +779,9 @@ export class Menus {
       const input = event.target as HTMLInputElement;
       const key = input.dataset.setting as keyof GameSettings | undefined;
       if (!key) return;
-      if (input.type === 'checkbox') (s[key] as boolean) = input.checked;
+      if (key === 'touchMode') {
+        s.touchMode = input.value === 'on' ? 'on' : input.value === 'off' ? 'off' : 'auto';
+      } else if (input.type === 'checkbox') (s[key] as boolean) = input.checked;
       else (s[key] as number) = Number(input.value);
       apply();
     });

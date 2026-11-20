@@ -10,9 +10,11 @@ import type { Game } from './Game';
  */
 export class TouchControls {
   readonly el: HTMLDivElement;
-  readonly enabled: boolean;
 
   private game: Game;
+  private enabled = false;
+  private forced: '1' | '0' | null;
+  private autoEnabled = false;
   private stickEl: HTMLDivElement;
   private knobEl: HTMLDivElement;
   private lookEl: HTMLDivElement;
@@ -28,13 +30,13 @@ export class TouchControls {
     this.game = game;
     const params = new URLSearchParams(window.location.search);
     const forced = params.get('touch');
+    this.forced = forced === '1' ? '1' : forced === '0' ? '0' : null;
     const coarse = window.matchMedia?.('(pointer: coarse) and (hover: none)').matches ?? false;
     const coarseAny = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-    this.enabled = forced === '1' ? true : forced === '0' ? false : coarse || (coarseAny && navigator.maxTouchPoints > 0);
-    this.game.input.touchMode = this.enabled;
+    this.autoEnabled = coarse || (coarseAny && navigator.maxTouchPoints > 0);
 
     this.el = document.createElement('div');
-    this.el.className = `touch-controls${this.enabled ? '' : ' hidden'}`;
+    this.el.className = 'touch-controls hidden';
     this.el.innerHTML = `
       <div class="touch-look" data-touch-look aria-hidden="true"></div>
       <div class="touch-stick" data-touch-stick aria-label="Movement joystick">
@@ -61,6 +63,25 @@ export class TouchControls {
     this.knobEl = this.el.querySelector('[data-touch-knob]') as HTMLDivElement;
     this.lookEl = this.el.querySelector('[data-touch-look]') as HTMLDivElement;
     this.bind();
+    this.setMode(game.settings.touchMode);
+  }
+
+  /** Auto / On / Off from settings; an explicit `?touch=` URL still wins. */
+  setMode(mode: 'auto' | 'on' | 'off'): void {
+    const enabled =
+      this.forced === '1' ? true
+      : this.forced === '0' ? false
+      : mode === 'on' ? true
+      : mode === 'off' ? false
+      : this.autoEnabled;
+    this.enabled = enabled;
+    this.game.input.touchMode = enabled;
+    if (!enabled) {
+      this.releaseAll();
+      this.el.classList.add('hidden');
+      return;
+    }
+    this.setActive(this.game.started);
   }
 
   setActive(active: boolean): void {
@@ -197,10 +218,10 @@ export class TouchControls {
       input.pressed.add('Space');
     } else if (action === 'mine') {
       this.mineHeld = true;
-      input.mouse.left = true;
+      input.setTouchButton(0, true);
       input.mousePressed.add(0);
     } else if (action === 'place') {
-      input.mouse.right = true;
+      input.setTouchButton(2, true);
       input.mousePressed.add(2);
     } else if (action === 'bag') {
       this.game.openInventory();
@@ -220,18 +241,18 @@ export class TouchControls {
       input.keys.delete('Space');
     } else if (action === 'mine') {
       this.mineHeld = false;
-      input.mouse.left = false;
+      input.setTouchButton(0, false);
     } else if (action === 'place') {
-      input.mouse.right = false;
+      input.setTouchButton(2, false);
     }
   }
 
   private releaseAll(): void {
     this.releaseStick();
     if (this.jumpHeld) this.game.input.keys.delete('Space');
-    if (this.mineHeld) this.game.input.mouse.left = false;
     this.jumpHeld = false;
     this.mineHeld = false;
-    this.game.input.mouse.right = false;
+    this.game.input.setTouchButton(0, false);
+    this.game.input.setTouchButton(2, false);
   }
 }

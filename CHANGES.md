@@ -1,6 +1,28 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Gamepad support** (`engine/core/Gamepad.ts`, `engine/core/Input.ts`,
+  `engine/game/Game.ts`, `engine/game/Menus.ts`, `engine/game/HUD.ts`,
+  `tests/gamepad.test.ts`): standard-layout pads are polled once per frame into the same
+  virtual keys, mouse buttons and look deltas that keyboard and touch already use. Left
+  stick moves, right stick looks, A jumps, LT mines, B/RT places and uses, X opens the
+  inventory, Y picks the targeted block, LB/RB and the D-pad switch hotbar slots, Back
+  cycles the camera and Start pauses/resumes. A radial deadzone with rescaling rejects
+  drift; keyboard and mouse always take precedence and the hint strip swaps to pad glyphs
+  while the pad is the active device. Settings can disable polling. The mapping itself is
+  a pure module covered by `tests/gamepad.test.ts`.
+- **Block target and pick** (`engine/game/BlockTarget.ts`, `engine/game/Game.ts`): a
+  pulsing outline marks the targeted block and a translucent, block-tinted ghost shows
+  the cell a held block would fill. Both hide when the raycast misses, placing is
+  disallowed or a menu is open. Middle-click (and pad Y) picks the targeted block into
+  the active slot — creative refills it, survival selects a carried stack or swaps one in
+  from the backpack. `placeBlock` and the ghost share one placement validator, so the
+  preview never promises an illegal cell.
+- **Touch-mode override** (`engine/game/TouchControls.ts`, `engine/game/Menus.ts`,
+  `engine/game/HUD.ts`): the new `touchMode` setting (Auto / On / Off) persists with the
+  other settings, while an explicit `?touch=1/0` link still wins for one session.
+  Switching modes applies immediately to the overlay, HUD layout and hint strip, and the
+  touch mine/place buttons now merge with mouse and pad state instead of overwriting it.
 - **Saved-world library** (`engine/game/ProjectStore.ts`, `engine/game/Menus.ts`,
   `engine/game/Game.ts`, `engine/game/StudioUI.ts`, `style.css`): named worlds now live in
   IndexedDB with separate metadata and payload stores, so **My worlds** can list, reopen,

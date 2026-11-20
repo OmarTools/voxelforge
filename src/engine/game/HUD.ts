@@ -82,6 +82,7 @@ export class HUD {
   private lastFps = 0;
   private minimapAcc = 0;
   private fps = 60;
+  private inputDevice: 'keyboard' | 'pad' = 'keyboard';
 
   constructor(root: HTMLElement, game: Game) {
     this.game = game;
@@ -359,6 +360,22 @@ export class HUD {
 
   toggleHints(): void {
     this.hintEl.style.display = this.hintEl.style.display === 'none' ? '' : 'none';
+  }
+
+  /** Swap hint glyphs when the pad is the last used device. */
+  setInputDevice(device: 'keyboard' | 'pad'): void {
+    if (device === this.inputDevice) return;
+    this.inputDevice = device;
+    this.hintEl.innerHTML = device === 'pad'
+      ? '<span class="kbd">LS</span> move <span class="kbd">RS</span> look <span class="kbd">A</span> jump <span class="kbd">LT</span> mine <span class="kbd">RT</span> use<br/><span class="kbd">X</span> inventory <span class="kbd">Y</span> pick <span class="kbd">LB/RB</span> slots <span class="kbd">Back</span> camera <span class="kbd">Start</span> pause'
+      : '<span class="kbd">WASD</span> move <span class="kbd">Space</span> jump <span class="kbd">Shift</span> sprint<br/><span class="kbd">E</span> inventory <span class="kbd">B</span> studio <span class="kbd">R</span> mount <span class="kbd">F5</span> camera <span class="kbd">F6</span> vehicle';
+    const inventoryKey = this.el.querySelector<HTMLElement>('[data-role="inventory"] kbd');
+    if (inventoryKey) inventoryKey.textContent = device === 'pad' ? 'X' : 'E';
+  }
+
+  /** Touch mode changes layout (bigger hotbar, hidden hints) at runtime. */
+  setTouchMode(enabled: boolean): void {
+    this.el.classList.toggle('touch-mode', enabled);
   }
 
   update(dt: number): void {

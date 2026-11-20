@@ -17,6 +17,7 @@ import { StudioUI } from './StudioUI';
 import { ScriptUI } from './ScriptUI';
 import { PublishUI } from './PublishUI';
 import { TouchControls } from './TouchControls';
+import { BlockTarget } from './BlockTarget';
 import { type CameraMode, cameraModeLabel, isCameraMode } from './CameraModes';
 import { ScriptRuntime, type ScriptHost, type ScriptPlayerSnapshot } from '../scripting/ScriptRuntime';
 import { RaceSystem } from './RaceSystem';
@@ -256,6 +257,7 @@ export class Game {
   readonly sky: Sky;
   readonly ambient: AmbientFX;
   readonly postfx: PostFX;
+  readonly blockTarget: BlockTarget;
   worldFx: WorldFX | null = null;
   readonly menus: Menus;
   readonly root: HTMLElement;
@@ -373,6 +375,7 @@ export class Game {
     this.scene.add(this.sky.group, this.sky.sunLight, this.sky.hemi, this.sky.ambient);
     this.sky.applyToScene(this.scene);
     this.ambient = new AmbientFX(this);
+    this.blockTarget = new BlockTarget(this.scene);
     this.studioPropsGroup.name = 'studio-props';
     this.scene.add(this.studioPropsGroup);
 
@@ -1225,9 +1228,16 @@ export class Game {
   private tick = (): void => {
     requestAnimationFrame(this.tick);
     const dt = Math.min(0.05, this.clock.getDelta());
+    const gameplayActive = Boolean(
+      this.started && !this.paused && !this.uiOpen && !this.ended && !this.studioOpen && this.player?.isAlive(),
+    );
+    this.input.pollGamepads(dt, gameplayActive);
+    if (this.started) this.handleGamepadSystem();
+    this.hud?.setInputDevice(this.input.lastDevice);
     if (this.touchControls) this.touchControls.setActive(this.started);
     if (this.started) {
       if (this.studioOpen) {
+        this.blockTarget.hide();
         this.sky.update(dt, this.camera.position);
         this.world.update(this.camera.position.x, this.camera.position.z, dt);
         this.particles.update(dt);
@@ -1239,9 +1249,10 @@ export class Game {
           paused: false,
           underwater: false,
         });
-      } else if (!this.paused && !this.uiOpen && !this.ended && this.player?.isAlive()) {
+      } else if (gameplayActive) {
         this.updateSession(dt);
       } else {
+        this.blockTarget.hide();
         this.input.endFrame();
         this.renderFrame(dt);
         return;
@@ -1299,6 +1310,15 @@ export class Game {
         this.audio.play('click');
       }
     }
+    if (input.consumePad('inventory')) this.openInventory();
+    if (input.consumePad('pick')) this.pickBlock();
+    const padPrev = input.consumePad('prevSlot');
+    const padNext = input.consumePad('nextSlot');
+    if (padPrev || padNext) {
+      const delta = padNext ? 1 : -1;
+      player.inventory.setActive((player.inventory.active + delta + 9) % 9);
+      this.audio.play('click');
+    }
 
     if (this.mountedEntity) {
       const mount = this.mountedEntity;
@@ -1349,6 +1369,7 @@ export class Game {
     }
     this.sky.update(dt, this.camera.position);
     this.world.update(player.position.x, player.position.z, dt);
+    this.updateBlockTarget(dt);
 
     this.entities.update(simDt);
     this.ambient.update(simDt);
@@ -1358,17 +1379,21 @@ export class Game {
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     this.useCooldown = Math.max(0, this.useCooldown - dt);
     if (input.consumeMouse(0)) {
-      if (!input.locked && !input.touchMode) input.requestLock();
+      if (!input.locked && !input.touchMode && !input.usingPad) input.requestLock();
       else this.handlePrimaryClick();
     }
+    if (input.consumeMouse(1)) {
+      if (!input.locked && !input.touchMode && !input.usingPad) input.requestLock();
+      else this.pickBlock();
+    }
     if (input.consumeMouse(2)) {
-      if (!input.locked && !input.touchMode) input.requestLock();
+      if (!input.locked && !input.touchMode && !input.usingPad) input.requestLock();
       else if (this.useCooldown <= 0) {
         this.useCooldown = 0.22;
         this.handleUse();
       }
     }
-    if (input.mouse.left && (input.locked || input.touchMode)) this.updateMining(dt);
+    if (input.mouse.left && (input.locked || input.touchMode || input.usingPad)) this.updateMining(dt);
     else this.resetMining();
 
     this.updateInteractHint();
@@ -1473,6 +1498,18 @@ export class Game {
     } else if (event.code === 'KeyH') {
       event.preventDefault();
       this.hud.toggleHints();
+    }
+  }
+
+  private handleGamepadSystem(): void {
+    const input = this.input;
+    if (input.consumePad('pause')) {
+      if (this.paused) this.resume();
+      else if (this.uiOpen && !this.studioOpen) this.handleEscape();
+      else if (!this.ended && !this.studioOpen) this.requestPause();
+    }
+    if (input.consumePad('camera') && !this.paused && !this.uiOpen && !this.studioOpen && !this.ended) {
+      this.cycleCameraMode();
     }
   }
 
@@ -1747,23 +1784,80 @@ export class Game {
     if (held?.block) this.placeBlock(hit, held.block);
   }
 
-  private placeBlock(hit: BlockHit | null, blockKey: string): void {
-    if (!this.rules.blockPlacing) return;
+  /** Position of the outline and placement ghost for this frame. */
+  private updateBlockTarget(dt: number): void {
+    const player = this.player;
+    const hit = this.world.raycast(player.eyePosition, player.forward, GRAVITY_PLAYER_REACH);
+    const held = player.inventory.selectedDef;
+    const cell = held?.block ? this.placementCellFor(hit, held.block) : null;
+    const def = cell && held?.block ? block(held.block) : undefined;
+    this.blockTarget.update(dt, hit, cell, def?.id);
+  }
+
+  /**
+   * Middle-click pick. Creative refills the active slot; survival only picks
+   * blocks the player already carries, selecting a hotbar stack or swapping one
+   * in from the backpack.
+   */
+  private pickBlock(): void {
+    const player = this.player;
+    const hit = this.world.raycast(player.eyePosition, player.forward, GRAVITY_PLAYER_REACH);
     if (!hit) return;
+    const def = blockById(hit.id);
+    if (!def || def.key === 'air') return;
+    const item = ITEM_BY_KEY.get(def.key);
+    if (!item) return;
+    const inv = player.inventory;
+    if (this.creativeMode) {
+      inv.setSlot(inv.active, { item: item.key, count: item.stack });
+    } else {
+      const found = inv.slots.findIndex((stack) => stack?.item === item.key);
+      if (found < 0) {
+        this.toast(`No ${item.name} in your inventory.`, 'warn');
+        return;
+      }
+      if (found !== inv.active) {
+        if (found < 9) inv.setActive(found);
+        else inv.swap(inv.active, found);
+      }
+    }
+    player.refreshHeldItem();
+    this.audio.play('click');
+  }
+
+  /**
+   * Shared placement validation for `placeBlock` and the ghost preview.
+   * `notify` keeps the original "no room" toast on the real placement path.
+   */
+  private placementCellFor(
+    hit: BlockHit | null,
+    blockKey: string,
+    notify = false,
+  ): { x: number; y: number; z: number } | null {
+    if (!this.rules.blockPlacing || !hit) return null;
     const x = hit.x + hit.nx;
     const y = hit.y + hit.ny;
     const z = hit.z + hit.nz;
-    if (y < 0 || y >= WORLD_HEIGHT) return;
+    if (y < 0 || y >= WORLD_HEIGHT) return null;
     const target = this.world.getBlock(x, y, z);
-    if (target && blockById(target).render !== 'liquid') return;
+    if (target && blockById(target).render !== 'liquid') return null;
     const def = block(blockKey);
-    if (!def) return;
+    if (!def) return null;
     if (def.solid && this.playerBoxIntersects(x, y, z)) {
-      this.toast('There is no room to place that here.', 'warn');
-      return;
+      if (notify) this.toast('There is no room to place that here.', 'warn');
+      return null;
     }
     // Torches and plants need something solid underneath.
-    if (def.render === 'cross' && !isSolidId(this.world.getBlock(x, y - 1, z))) return;
+    if (def.render === 'cross' && !isSolidId(this.world.getBlock(x, y - 1, z))) return null;
+    return { x, y, z };
+  }
+
+  private placeBlock(hit: BlockHit | null, blockKey: string): void {
+    const cell = this.placementCellFor(hit, blockKey, true);
+    if (!cell) return;
+    const def = block(blockKey);
+    if (!def) return;
+    const { x, y, z } = cell;
     if (this.world.setBlock(x, y, z, def.id, true)) {
       this.onBlockEdited?.(x, y, z, def.id);
       this.player.swing(0.5);
@@ -2144,6 +2238,10 @@ export class Game {
       const hints = this.hud.el.querySelector('.hud-hints') as HTMLElement | null;
       if (hints) hints.style.display = this.settings.showHints ? '' : 'none';
     }
+    this.input.gamepadEnabled = this.settings.gamepad;
+    this.touchControls?.setMode(this.settings.touchMode);
+    this.hud?.setTouchMode(this.input.touchMode);
+    this.hud?.setInputDevice(this.input.lastDevice);
   }
 
   toast(message: string, kind: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
@@ -2554,6 +2652,7 @@ export class Game {
   private endSession(): void {
     this.sessionSerial++;
     this.started = false;
+    this.blockTarget?.hide();
     this.paused = false;
     this.ended = false;
     this.uiOpen = false;

@@ -76,27 +76,32 @@ coverage.
 
 ### P2: gamepad
 
-- Poll `navigator.getGamepads()` once per frame in `Input`, with a dead zone and
-  standard-mapping fallbacks.
-- Left stick move, right stick look, A jump, B/RB place-as-right-click-equivalent,
-  RT/left trigger mine, LT/right trigger or X interact, D-pad hotbar, Start pause,
-  Back camera cycle.
-- Only active when a pad is connected; keyboard/mouse state is unchanged and always
+- Poll `navigator.getGamepads()` once per frame in `Input`, with a radial dead zone and
+  standard-layout mapping (`src/engine/core/Gamepad.ts`).
+- Left stick moves, right stick looks, A jumps, LT mines, B/RT places and uses, X opens
+  the inventory, Y picks the targeted block, LB/RB and the D-pad switch hotbar slots,
+  Back cycles the camera and Start pauses/resumes.
+- Pads are only active when connected; keyboard/mouse state is unchanged and always
   wins. Hints switch to pad glyphs while a pad is the last used device.
-- Add a settings toggle (Off / Auto) and a small "Gamepad connected" note.
+- Add a settings toggle that disables polling, plus a connected-pad note.
 
 Acceptance: an Xbox-style pad can walk, look, jump, mine, place, switch hotbar slots
 and pause, with no change for mouse/keyboard players.
 
+Implemented in `Input`, `Gamepad`, `Game`, `Menus` and `HUD`; the pure mapping is covered
+by `tests/gamepad.test.ts`.
+
 ### P3: block targeting and pick
 
-- A reusable block outline (line segments, subtle pulse) on the current raycast hit.
-- A translucent placement ghost at the target face when a placeable item is held and
-  placing is allowed; hidden while the hit is invalid or the inventory UI is open.
-- Middle-click picks the targeted block into the active hotbar slot, using the same
-  creative/survival rules as the existing pick-block path (survival only picks blocks
-  already available, matching current inventory semantics).
-- Studio paint/erase reuses the same outline so the target is always obvious.
+- A reusable block outline (line segments, subtle pulse) on the current raycast hit
+  (`src/engine/game/BlockTarget.ts`).
+- A translucent, block-tinted placement ghost at the target face when a placeable item
+  is held and placing is allowed; hidden while the hit is invalid or a menu is open.
+- Middle-click (or pad Y) picks the targeted block, using the same creative/survival
+  rules as the existing pick-block path (survival only picks blocks already carried).
+- Placement validation is shared between `placeBlock` and the ghost
+  (`Game.placementCellFor`), so the preview and the real placement cannot disagree.
+  The studio already had its own block highlight and ghost; play mode now matches it.
 
 Acceptance: outline and ghost follow the crosshair without z-fighting; middle-click
 does nothing when no block is targeted; existing mining/placing timings are unchanged.
@@ -107,7 +112,7 @@ does nothing when no block is targeted; existing mining/placing timings are unch
 - `?touch=1/0` keeps working as a session override; the explicit URL wins.
 - Settings exposes a three-way control with an explanation of auto-detection.
 - Switching On shows touch controls immediately; Off hides them even on coarse
-  pointers. The choice persists.
+  pointers. The choice persists and updates the HUD layout at runtime.
 
 Acceptance: a desktop with a touchscreen can turn controls off; a phone can force them
 on; URL overrides still win.
@@ -156,8 +161,15 @@ can be exported and imported into project B.
 ## Order and status
 
 1. [x] Slice A — P1 + P4 (persistence)
-2. [ ] Slice B — P2 + P3 + P5 (input/build feedback)
+2. [x] Slice B — P2 + P3 + P5 (input/build feedback)
 3. [ ] Slice C — P6 + P7 (discovery/interop)
+
+Slice B browser pass: outline and ghost align to the hit block and `hit + normal` and
+hide when aiming at the sky; middle-click and pad Y pick a block into an empty creative
+slot; a synthetic standard pad handles walking, looking, jumping, slot switching, camera
+cycling, pause/resume, inventory, placing, mining and picking; the settings gamepad
+toggle stops and resumes polling; touch Auto/On/Off updates the overlay, HUD and input
+mode immediately.
 
 Verification for each slice: `npx tsc --noEmit`, `npm test`, `npm run build`, plus a
 manual browser pass on the dev server. Each slice is committed separately.
