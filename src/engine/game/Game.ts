@@ -40,6 +40,7 @@ import {
 import { PREFAB_BY_KEY, stampPrefab, type Prefab } from '../../content/Prefabs';
 import { buildAssetModel, getAsset } from '../../content/Models';
 import { loadBlockbenchModel } from '../blockbench/BBModelLoader';
+import { convertVanillaModel, detectVanillaModel } from '../blockbench/VanillaModel';
 import { ITEM_BY_KEY, itemOrNull, type Station } from '../../content/Recipes';
 import { entityDef, HOSTILE_KEYS } from '../../content/EntityTypes';
 import { clamp, downloadFile, readFileAsText, uuid } from '../core/Utils';
@@ -2245,7 +2246,8 @@ export class Game {
   }
 
   toast(message: string, kind: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
-    this.hud?.toast(message, kind);
+    if (this.studioOpen) this.studio?.toast(message, kind);
+    else this.hud?.toast(message, kind);
   }
 
   setCameraMode(mode: CameraMode, announce = true): void {
@@ -3420,16 +3422,31 @@ export class Game {
     try {
       const text = await readFileAsText(file);
       const raw = JSON.parse(text);
-      loadBlockbenchModel(raw);
-      const name = file.name.replace(/\.bbmodel$/i, '') || 'Imported Model';
-      const asset: StudioAsset = { key: `import:${uuid()}`, name, source: raw };
+      const name = file.name.replace(/\.geo\.json$/i, '').replace(/\.bbmodel$/i, '').replace(/\.json$/i, '') || 'Imported Model';
+      const vanilla = detectVanillaModel(raw);
+      let source: unknown = raw;
+      let format = 'Blockbench';
+      if (vanilla) {
+        const converted = convertVanillaModel(raw, name);
+        source = converted.model;
+        format = vanilla === 'java' ? 'Java' : 'Bedrock';
+      } else {
+        // Validate the Blockbench shape before it enters the project library.
+        loadBlockbenchModel(raw);
+      }
+      const asset: StudioAsset = { key: `model:${uuid()}`, name, source };
       this.studioAssets.push(asset);
       this.studioAssetMap.set(asset.key, asset);
-      this.toast(`Imported ${name}.`, 'good');
+      this.studio?.workbench?.refreshLibrary();
+      this.toast(`Imported ${name} (${format}).`, 'good');
       return this.studioAddProp(asset.key, position);
     } catch (error) {
       console.error(error);
-      this.toast('That file is not a valid .bbmodel.', 'bad');
+      const message = error instanceof Error ? error.message : '';
+      const friendly = message.startsWith('This Java') || message.startsWith('This Bedrock') || message.startsWith('Unsupported')
+        ? message
+        : 'That file is not a valid .bbmodel, Java model or Bedrock geometry.';
+      this.toast(friendly, 'bad');
       return null;
     }
   }

@@ -162,8 +162,9 @@ acceptance criteria live in `docs/blockwright-roadmap.md`.
 - [x] **Slice B — input/build feedback (P2 + P3 + P5)**: gamepad support, block outline +
       placement ghost + middle-click pick, and a touch-mode Auto/On/Off setting.
       Tests in `tests/gamepad.test.ts`.
-- [ ] **Slice C — discovery/interop (P6 + P7)**: template genre filter/search, optional
-      Java/Bedrock model import and a shared model library.
+- [x] **Slice C — discovery/interop (P6 + P7)**: template genre filter/search, optional
+      Java/Bedrock model import and a shared model library. Tests in
+      `tests/vanillamodel.test.ts`.
 
 Notes: `engine/core/Gamepad.ts` is a pure standard-layout mapping (radial deadzone,
 trigger thresholds, button fallbacks); `Input` polls it into the existing virtual
@@ -173,6 +174,11 @@ device. Play-mode targeting lives in `engine/game/BlockTarget.ts`; `Game.placeBl
 the ghost now share `placementCellFor`, and pick-block (middle-click or pad Y) follows
 creative refill / survival carried-stack rules. Touch mode is `auto | on | off` in
 settings, applied at runtime by `TouchControls.setMode`; `?touch=1/0` still overrides it.
+Template search and genre chips live in `Menus.ts`, with first tags as genres and a
+session-only filter. `engine/blockbench/VanillaModel.ts` converts Java and Bedrock JSON
+through `exportBBModel` into the canonical document, uses `model:*` keys and leaves
+textures unresolved (placeholder checker) rather than fetching Mojang assets. Studio
+toasts now render inside the studio, because the HUD is hidden while editing.
 
 ---
 

@@ -1,6 +1,28 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Template discovery** (`engine/game/Menus.ts`, `style.css`): the world picker gains a
+  search field that matches every term across name, subtitle, description and tags, plus
+  genre chips derived from each template's primary tag with live counts and an **All**
+  chip. The result area (cards, empty state and "N of 28" count) refreshes in place so the
+  search field keeps focus; **Esc** clears the filter, **Clear filters** recovers from an
+  empty result, and arrow keys move focus between cards and wrap at the ends. The filter
+  is remembered for the session only and no template data changed.
+- **Java and Bedrock model import** (`engine/blockbench/VanillaModel.ts`,
+  `engine/game/Game.ts`, `engine/game/StudioUI.ts`, `tests/vanillamodel.test.ts`): the
+  studio model importer now accepts Java block/item JSON and Bedrock `.geo.json` as well as
+  `.bbmodel`. Both formats convert into the existing canonical `BBModel` document — Java
+  element faces, named textures, cull/tint and axis-angle rotations; Bedrock bone parenting
+  and pivots, box UV and per-face UVs, and cube rotations — with cube/bone caps, coordinate
+  clamping and readable errors for empty or unsupported files. Texture paths are not
+  fetched; unresolved textures use the existing placeholder material, so no Mojang assets
+  are copied. Imported models use `model:*` keys, appear in the shared model library with
+  a Java / Bedrock / bbmodel label, are embedded in saves and exported projects, and can
+  be exported as `.bbmodel` and imported into another project.
+- **Visible studio toasts** (`engine/game/Game.ts`, `engine/game/StudioUI.ts`,
+  `style.css`): while the studio is open, toasts now render in a studio-owned stack instead
+  of the hidden in-game HUD. Import errors, import format confirmations, save/export
+  results and publish messages are visible instead of silently discarded.
 - **Gamepad support** (`engine/core/Gamepad.ts`, `engine/core/Input.ts`,
   `engine/game/Game.ts`, `engine/game/Menus.ts`, `engine/game/HUD.ts`,
   `tests/gamepad.test.ts`): standard-layout pads are polled once per frame into the same

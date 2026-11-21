@@ -130,6 +130,13 @@ on; URL overrides still win.
 Acceptance: typing "sky" narrows to skyblock/sky-temple; selecting "Racing" shows the
 racing templates; clearing restores all 28.
 
+Implemented in `Menus.ts` and `style.css`: every template's first tag becomes a chip (28
+templates, 27 chips plus All), search terms are ANDed across name/subtitle/description/
+tags, and the grid, count and empty state refresh without rebuilding the input. "sky"
+matches Skyblock Refuge and Sky Temple Trials plus copy matches in Neon Heights and
+Crumble; Racing shows Sunset Circuit. Escape, the trailing clear button and the empty-state
+button all reset the filter.
+
 ### P7: vanilla model import + shared model library
 
 - Accept Java Edition block/item JSON (with `elements`, `textures`, optional
@@ -144,6 +151,15 @@ racing templates; clearing restores all 28.
 Acceptance: import one Java block model and one Bedrock geometry, place both, save,
 reload, export `.bbmodel` and reopen it in Blockbench. A model imported in project A
 can be exported and imported into project B.
+
+Implemented in `VanillaModel.ts` with integration in `Game.studioImportModel` and
+`StudioUI`; `tests/vanillamodel.test.ts` covers Java textures/faces/rotations and missing
+faces, Bedrock bone trees/box and per-face UVs/rotations, format detection, caps and the
+readable error paths. Conversion runs `exportBBModel`, so the stored document is the same
+canonical shape the workbench and renderer already consume. Imported assets use `model:*`
+keys; the library row shows `Java`, `Bedrock` or `bbmodel` and the toast records the
+detected format. Studio toasts were moved into a visible studio stack during this slice,
+because the in-game HUD (and its toast stack) is hidden while editing.
 
 ## Explicit non-goals
 
@@ -162,7 +178,15 @@ can be exported and imported into project B.
 
 1. [x] Slice A — P1 + P4 (persistence)
 2. [x] Slice B — P2 + P3 + P5 (input/build feedback)
-3. [ ] Slice C — P6 + P7 (discovery/interop)
+3. [x] Slice C — P6 + P7 (discovery/interop)
+
+Slice C browser pass: searching `sky` returns Skyblock Refuge and Sky Temple Trials (plus
+copy matches), Racing returns Sunset Circuit, and empty/genre/search combinations clear
+back to all 28 with focus retained and arrow-key navigation wrapping. A Java block model
+and a Bedrock `.geo.json` import from the studio library, place as props, survive
+Save → reload → Continue, export as canonical `.bbmodel` and re-import. An invalid Java
+file surfaces "This Java model has no elements." in the new studio toast stack; the
+console has no unexpected errors.
 
 Slice B browser pass: outline and ghost align to the hit block and `hit + normal` and
 hide when aiming at the sky; middle-click and pad Y pick a block into an empty creative

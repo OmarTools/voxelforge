@@ -171,6 +171,9 @@ export class Menus {
   private loadingTip?: HTMLElement;
   private tipTimer?: number;
   private disposed = false;
+  /** Session-only template filter state; never persisted. */
+  private templateQuery = '';
+  private templateGenre: string | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -185,7 +188,7 @@ export class Menus {
   showMain(callbacks: MainMenuCallbacks): void {
     this.hideMain();
     const save = readSaveSummary();
-    const cards = TEMPLATES.map((template) => this.templateCard(template)).join('');
+    const genres = this.templateGenres();
     const main = document.createElement('div');
     main.className = 'menu-screen';
     main.innerHTML = `
@@ -252,12 +255,23 @@ export class Menus {
         <div class="menu-right">
           <div class="section-heading">
             <h2>Choose a world</h2>
-            <p>${TEMPLATES.length} templates · ${save ? 'save detected' : 'new game'}</p>
+            <p data-template-count>${this.filteredTemplates().length} of ${TEMPLATES.length} templates · ${save ? 'save detected' : 'new game'}</p>
+          </div>
+          <div class="template-filters">
+            <div class="template-search">
+              <span class="template-search-icon" aria-hidden="true">⌕</span>
+              <input class="input" data-template-search type="search" autocomplete="off" spellcheck="false"
+                placeholder="Search worlds, genres or features…" value="${escapeHtml(this.templateQuery)}" aria-label="Search worlds">
+              <button class="template-search-clear ${this.templateQuery ? '' : 'hidden'}" data-template-clear type="button" aria-label="Clear search">×</button>
+            </div>
+            <div class="genre-row" role="group" aria-label="Filter by genre">
+              <button class="genre-chip ${this.templateGenre ? '' : 'active'}" data-template-genre="all" type="button">All <span>${TEMPLATES.length}</span></button>
+              ${genres.map((genre) => `<button class="genre-chip ${this.templateGenre === genre.label ? 'active' : ''}" data-template-genre="${escapeHtml(genre.label)}" type="button">${escapeHtml(genre.label)} <span>${genre.count}</span></button>`).join('')}
+            </div>
           </div>
           <div class="template-scroll">
-            <div class="template-grid">
-              ${save ? this.continueCard(save) : ''}
-              ${cards}
+            <div class="template-grid" data-template-grid>
+              ${this.templateGridHtml(save)}
             </div>
           </div>
         </div>
@@ -288,11 +302,119 @@ export class Menus {
         event.preventDefault();
         return;
       }
+      const clear = (event.target as HTMLElement).closest('[data-template-clear]') as HTMLElement | null;
+      if (clear) {
+        event.preventDefault();
+        const search = this.mainEl?.querySelector<HTMLInputElement>('[data-template-search]');
+        if (search) search.value = '';
+        this.templateQuery = '';
+        this.templateGenre = null;
+        this.refreshTemplateGrid();
+        search?.focus();
+        return;
+      }
+      const genre = (event.target as HTMLElement).closest('[data-template-genre]') as HTMLElement | null;
+      if (genre) {
+        event.preventDefault();
+        const value = genre.dataset.templateGenre ?? 'all';
+        this.templateGenre = value === 'all' ? null : value;
+        this.refreshTemplateGrid();
+        return;
+      }
       const card = (event.target as HTMLElement).closest('[data-template]') as HTMLElement | null;
       if (card) {
         const template = TEMPLATES.find((t) => t.key === card.dataset.template);
         if (template) callbacks.onStart(template);
       }
+    });
+
+    const search = main.querySelector<HTMLInputElement>('[data-template-search]');
+    search?.addEventListener('input', () => {
+      this.templateQuery = search.value;
+      this.refreshTemplateGrid();
+    });
+    search?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        search.value = '';
+        this.templateQuery = '';
+        this.templateGenre = null;
+        this.refreshTemplateGrid();
+      }
+    });
+
+    main.addEventListener('keydown', (event) => {
+      const card = (event.target as HTMLElement).closest('[data-template]') as HTMLElement | null;
+      if (!card) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        const template = TEMPLATES.find((t) => t.key === card.dataset.template);
+        if (template) callbacks.onStart(template);
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const cards = Array.from(main.querySelectorAll<HTMLElement>('[data-template]'));
+        if (!cards.length) return;
+        const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+        const index = cards.indexOf(card);
+        cards[(index + step + cards.length) % cards.length]?.focus();
+      }
+    });
+  }
+
+  /** One chip per primary template tag, in first-seen order. */
+  private templateGenres(): Array<{ label: string; count: number }> {
+    const counts = new Map<string, number>();
+    for (const template of TEMPLATES) {
+      const label = template.tags[0] ?? 'Other';
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts].map(([label, count]) => ({ label, count }));
+  }
+
+  /** Current filter, session-scoped. Matches every search term across name, copy and tags. */
+  private filteredTemplates(): GameTemplate[] {
+    const terms = this.templateQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return TEMPLATES.filter((template) => {
+      if (this.templateGenre && (template.tags[0] ?? 'Other') !== this.templateGenre) return false;
+      if (!terms.length) return true;
+      const haystack = [template.name, template.subtitle, template.description, ...template.tags].join(' ').toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }
+
+  private templateGridHtml(save: SaveSummary | null): string {
+    const visible = this.filteredTemplates();
+    const filtering = !!this.templateQuery.trim() || !!this.templateGenre;
+    const cards = visible.map((template) => this.templateCard(template)).join('');
+    const empty = visible.length
+      ? ''
+      : `<div class="template-empty">
+          <div class="template-empty-icon">⌕</div>
+          <strong>No worlds match that filter.</strong>
+          <span>Try a different word or clear the genre.</span>
+          <button class="btn ghost small" data-template-clear type="button">Clear filters</button>
+        </div>`;
+    return `${!filtering && save ? this.continueCard(save) : ''}${cards}${empty}`;
+  }
+
+  /** Refresh only the result area so the search field keeps focus while typing. */
+  private refreshTemplateGrid(): void {
+    if (!this.mainEl) return;
+    const grid = this.mainEl.querySelector<HTMLElement>('[data-template-grid]');
+    if (!grid) return;
+    grid.innerHTML = this.templateGridHtml(readSaveSummary());
+    const count = this.mainEl.querySelector<HTMLElement>('[data-template-count]');
+    if (count) {
+      const visible = this.filteredTemplates().length;
+      const save = readSaveSummary();
+      count.textContent = `${visible} of ${TEMPLATES.length} templates · ${save ? 'save detected' : 'new game'}`;
+    }
+    const clear = this.mainEl.querySelector<HTMLElement>('.template-search-clear');
+    clear?.classList.toggle('hidden', !this.templateQuery);
+    this.mainEl.querySelectorAll<HTMLElement>('[data-template-genre]').forEach((chip) => {
+      chip.classList.toggle('active', (chip.dataset.templateGenre ?? 'all') === (this.templateGenre ?? 'all'));
     });
   }
 
@@ -353,21 +475,17 @@ export class Menus {
   }
 
   private syncContinueCard(): void {
-    const grid = this.mainEl?.querySelector('.template-grid');
-    if (!grid) return;
+    if (!this.mainEl) return;
+    this.refreshTemplateGrid();
     const summary = readSaveSummary();
-    const existing = grid.querySelector('.continue-card');
-    const button = this.mainEl?.querySelector<HTMLElement>('[data-menu="continue"]');
+    const button = this.mainEl.querySelector<HTMLElement>('[data-menu="continue"]');
     if (!summary) {
-      existing?.remove();
       button?.remove();
       return;
     }
     const label = `Continue · ${summary.projectName || summary.templateName}`;
-    if (existing) existing.outerHTML = this.continueCard(summary);
-    else grid.insertAdjacentHTML('afterbegin', this.continueCard(summary));
     if (button) button.textContent = label;
-    else this.mainEl?.querySelector('.hero-actions')?.insertAdjacentHTML('beforeend', `<button class="btn gold" data-menu="continue">${escapeHtml(label)}</button>`);
+    else this.mainEl.querySelector('.hero-actions')?.insertAdjacentHTML('beforeend', `<button class="btn gold" data-menu="continue">${escapeHtml(label)}</button>`);
   }
 
   async openLibrary(options: LibraryOptions): Promise<void> {

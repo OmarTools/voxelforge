@@ -226,6 +226,7 @@ export class StudioUI {
         <span data-status-time>—</span>
       </div>
       <button class="zen-pill hidden" data-zen-pill type="button">Show studio dock <kbd>H</kbd></button>
+      <div class="toast-stack studio-toasts" aria-live="polite"></div>
     `;
     root.appendChild(this.el);
 
@@ -252,7 +253,7 @@ export class StudioUI {
     this.statusMode = this.must('[data-status-mode]');
     this.zenPill = this.must<HTMLButtonElement>('[data-zen-pill]');
 
-    this.modelInput = this.createFileInput('.bbmodel,application/json');
+    this.modelInput = this.createFileInput('.bbmodel,.json,application/json');
     this.projectFileInput = this.createFileInput('.json,application/json');
     this.el.append(this.modelInput, this.projectFileInput);
 
@@ -1337,6 +1338,22 @@ export class StudioUI {
     this.game.toast('Back in play mode. Click to capture the mouse.', 'info');
   }
 
+  toast(message: string, kind: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
+    if (!message) return;
+    const stack = this.el.querySelector<HTMLElement>('.studio-toasts');
+    if (!stack) return;
+    const icons = { info: '▸', good: '✦', warn: '△', bad: '✕' };
+    const node = document.createElement('div');
+    node.className = `toast ${kind}`;
+    node.innerHTML = `<span class="ti">${icons[kind]}</span><span>${escapeHtml(message)}</span>`;
+    stack.appendChild(node);
+    while (stack.children.length > 5) stack.firstElementChild?.remove();
+    window.setTimeout(() => {
+      node.classList.add('out');
+      window.setTimeout(() => node.remove(), 260);
+    }, kind === 'bad' ? 3600 : 2800);
+  }
+
   private exit(): void {
     this.game.closeStudio();
     this.game.requestPause();
@@ -1386,6 +1403,15 @@ export class StudioUI {
     return entityDef(this.activeAssetKey)?.name
       ?? this.game.studioAssets.find((asset) => asset.key === this.activeAssetKey)?.name
       ?? 'Asset';
+  }
+
+  /** Short label for imported model rows: Blockbench, Java or Bedrock. */
+  private assetFormat(asset: { source: unknown }): string {
+    const meta = (asset.source as { meta?: { source_format?: unknown } } | null)?.meta;
+    const format = meta?.source_format;
+    if (format === 'java') return 'Java';
+    if (format === 'bedrock') return 'Bedrock';
+    return 'bbmodel';
   }
 
   private blockName(key: string): string {
@@ -1492,19 +1518,19 @@ export class StudioUI {
         <div data-list></div>
       </div>
       <div class="panel-section">
-        <div class="panel-title">Blockbench <span class="spacer"></span><span>${this.game.studioAssets.length}</span></div>
-        <button class="btn ghost small wide" data-import-model>⬆ Import .bbmodel</button>
+        <div class="panel-title">Model library <span class="spacer"></span><span>${this.game.studioAssets.length}</span></div>
+        <button class="btn ghost small wide" data-import-model>⬆ Import model</button>
         <div class="entity-list" style="margin-top:6px">
           ${this.game.studioAssets.length
             ? this.game.studioAssets.map((asset) => `
                 <div class="entity-row ${this.activeAssetKey === asset.key ? 'selected' : ''}" data-imported="${escapeHtml(asset.key)}" role="button" tabindex="0">
                   <span class="entity-dot prop"></span>
                   <span class="entity-name">${escapeHtml(asset.name)}</span>
-                  <span class="entity-type">bbmodel</span>
+                  <span class="entity-type">${escapeHtml(this.assetFormat(asset))}</span>
                 </div>`).join('')
-            : '<div class="empty-selection" style="padding:12px 6px;font-size:9.5px">Drop a Blockbench model here to use it as a prop.</div>'}
+            : '<div class="empty-selection" style="padding:12px 6px;font-size:9.5px">Import a Blockbench, Java or Bedrock model to use it as a prop.</div>'}
         </div>
-        <div class="muted tiny" style="margin-top:7px;line-height:1.5">Imported models are embedded in saves and exported projects.</div>
+        <div class="muted tiny" style="margin-top:7px;line-height:1.5">Accepts .bbmodel, Java block/item JSON and Bedrock .geo.json. Models are embedded in saves and exported projects.</div>
       </div>
     `;
 
