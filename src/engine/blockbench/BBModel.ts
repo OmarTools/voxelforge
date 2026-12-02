@@ -1,11 +1,16 @@
 /** Blockbench .bbmodel document types (loose, forward-compatible). */
 
 export interface BBFace {
-  uv?: [number, number, number, number] | number[];
-  texture?: number;
+  /** A per-face UV rectangle, or a per-vertex UV map on free-form meshes. */
+  uv?: [number, number, number, number] | number[] | Record<string, [number, number] | number[]>;
+  texture?: number | null;
   rotation?: number;
   tint?: number;
   cullface?: string;
+  /** Blockbench's per-face horizontal texture flip. */
+  mirror?: boolean;
+  /** Free-form mesh faces list their vertex ids here. */
+  vertices?: string[];
 }
 
 export interface BBElement {
@@ -20,6 +25,14 @@ export interface BBElement {
   faces?: Record<string, BBFace>;
   visibility?: boolean;
   export?: boolean;
+  /** Box-UV origin in texture pixels. */
+  uv_offset?: [number, number] | number[];
+  /** Per-element override for the model-level box-UV setting. */
+  box_uv?: boolean;
+  /** Blockbench's legacy whole-element mirror flag. */
+  mirror_uv?: boolean;
+  /** Free-form mesh vertices, keyed by the ids used in `faces[*].vertices`. */
+  vertices?: Record<string, [number, number, number] | number[]>;
 }
 
 export interface BBTexture {
@@ -120,13 +133,16 @@ export function parseBBModel(raw: unknown): BBModel {
   model.textures = Array.isArray(model.textures) ? model.textures : [];
   model.animations = Array.isArray(model.animations) ? model.animations : [];
   for (const el of model.elements) {
-    if (!el.from || !el.to) continue;
-    el.from = vec(el.from);
-    el.to = vec(el.to);
+    if (el.from) el.from = vec(el.from);
+    if (el.to) el.to = vec(el.to);
     if (el.origin) el.origin = vec(el.origin);
     if (el.rotation) el.rotation = vec(el.rotation);
     if (typeof el.inflate !== 'number') el.inflate = 0;
     if (!el.faces) el.faces = {};
+    if (el.uv_offset) el.uv_offset = [Number(el.uv_offset[0] ?? 0), Number(el.uv_offset[1] ?? 0)];
+    if (el.vertices) {
+      for (const key of Object.keys(el.vertices)) el.vertices[key] = vec(el.vertices[key]);
+    }
   }
   return model;
 }
@@ -136,6 +152,48 @@ export function textureUVSize(model: BBModel, textureIndex: number): [number, nu
   const w = tex?.uv_width ?? tex?.width ?? model.resolution?.width ?? 16;
   const h = tex?.uv_height ?? tex?.height ?? model.resolution?.height ?? 16;
   return [Math.max(1, Number(w)), Math.max(1, Number(h))];
+}
+
+export type BoxUVFace = 'east' | 'west' | 'up' | 'down' | 'south' | 'north';
+export type BoxUVRects = Record<BoxUVFace, [number, number, number, number]>;
+
+function flipU(rect: [number, number, number, number]): [number, number, number, number] {
+  return [rect[2], rect[1], rect[0], rect[3]];
+}
+
+/**
+ * Blockbench's standard box-UV atlas layout, in texture pixels. `uv_offset` is
+ * the top-left corner of the unwrap; the down rectangle keeps Blockbench's
+ * inverted V so the face reads upright after the loader's corner mapping.
+ *
+ * `mirror` is the legacy whole-element `mirror_uv` flag: Blockbench swaps the
+ * east/west rectangles and flips every rectangle horizontally.
+ */
+export function boxFaceUVRects(element: BBElement, mirror = element.mirror_uv === true): BoxUVRects {
+  const u = Number(element.uv_offset?.[0] ?? 0);
+  const v = Number(element.uv_offset?.[1] ?? 0);
+  const w = Math.abs(Number(element.to?.[0] ?? 0) - Number(element.from?.[0] ?? 0));
+  const h = Math.abs(Number(element.to?.[1] ?? 0) - Number(element.from?.[1] ?? 0));
+  const d = Math.abs(Number(element.to?.[2] ?? 0) - Number(element.from?.[2] ?? 0));
+  const rects: BoxUVRects = {
+    east: [u, v + d, u + d, v + d + h],
+    north: [u + d, v + d, u + d + w, v + d + h],
+    west: [u + d + w, v + d, u + d * 2 + w, v + d + h],
+    south: [u + d * 2 + w, v + d, u + d * 2 + w * 2, v + d + h],
+    up: [u + d, v, u + d + w, v + d],
+    down: [u + d + w, v + d, u + d + w * 2, v],
+  };
+  if (!mirror) return rects;
+  const east = rects.east;
+  const west = rects.west;
+  return {
+    east: flipU(west),
+    west: flipU(east),
+    north: flipU(rects.north),
+    south: flipU(rects.south),
+    up: flipU(rects.up),
+    down: flipU(rects.down),
+  };
 }
 
 function parseChannelValue(value: unknown): Array<{ t: number; value: Vec3Tuple }> {

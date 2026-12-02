@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseBBModel, parseAnimations, type BBModel } from '../src/engine/blockbench/BBModel';
+import { boxFaceUVRects, parseBBModel, parseAnimations, type BBElement, type BBModel } from '../src/engine/blockbench/BBModel';
 import {
   BLANK_TEXTURE,
   addAnimationClip,
@@ -126,4 +126,81 @@ const normalizedRotation = normalizedAnimator!.rotation as Record<string, [numbe
 assert.deepEqual(normalizedRotation['0'], [0, 0, 0]);
 assert.deepEqual(normalizedRotation['0.75'], [20, 0, 0]);
 
-console.log('bbmodel workbench OK (blank rig, cubes, bones, UVs and clips round-trip)');
+// Box UV: the standard Blockbench unwrap for a 4 x 6 x 2 cube at the origin.
+const boxCube: BBElement = {
+  uuid: 'box_cube',
+  name: 'box_cube',
+  type: 'cube',
+  from: [0, 0, 0],
+  to: [4, 6, 2],
+  uv_offset: [0, 0],
+  faces: {},
+};
+const boxRects = boxFaceUVRects(boxCube);
+assert.deepEqual(boxRects.east, [0, 2, 2, 8]);
+assert.deepEqual(boxRects.north, [2, 2, 6, 8]);
+assert.deepEqual(boxRects.west, [6, 2, 8, 8]);
+assert.deepEqual(boxRects.south, [8, 2, 12, 8]);
+assert.deepEqual(boxRects.up, [2, 0, 6, 2]);
+assert.deepEqual(boxRects.down, [6, 2, 10, 0]);
+
+const mirroredRects = boxFaceUVRects({ ...boxCube, mirror_uv: true });
+assert.deepEqual(mirroredRects.east, [8, 2, 6, 8], 'east samples the flipped west rectangle');
+assert.deepEqual(mirroredRects.west, [2, 2, 0, 8]);
+assert.deepEqual(mirroredRects.north, [6, 2, 2, 8]);
+assert.deepEqual(mirroredRects.south, [12, 2, 8, 8]);
+assert.deepEqual(mirroredRects.up, [6, 0, 2, 2]);
+assert.deepEqual(mirroredRects.down, [10, 2, 6, 0]);
+
+// A box-UV model does not need per-face UV rectangles at all.
+const boxModel: BBModel = {
+  meta: { box_uv: true },
+  name: 'Box UV',
+  elements: [boxCube],
+  outliner: ['box_cube'],
+  textures: [{ width: 16, height: 16 }],
+};
+const parsedBox = parseBBModel(JSON.parse(JSON.stringify(boxModel)));
+assert.deepEqual(parsedBox.elements?.[0].uv_offset, [0, 0]);
+assert.equal(parsedBox.meta?.box_uv, true);
+
+// Free-form mesh elements keep their vertices, per-vertex UVs and topology.
+const mesh: BBElement = {
+  uuid: 'mesh1',
+  name: 'mesh1',
+  type: 'mesh',
+  from: [0, 0, 0],
+  to: [0, 0, 0],
+  vertices: {
+    a: [0, 0, 0],
+    b: [8, 0, 0],
+    c: [8, 0, 8],
+    d: [0, 0, 8],
+  },
+  faces: {
+    up: {
+      vertices: ['a', 'b', 'c', 'd'],
+      uv: { a: [0, 0], b: [8, 0], c: [8, 8], d: [0, 8] },
+      texture: 0,
+    },
+  },
+};
+const meshModel: BBModel = {
+  name: 'Mesh',
+  elements: [mesh],
+  outliner: ['mesh1'],
+  textures: [{ width: 16, height: 16 }],
+};
+const parsedMesh = parseBBModel(JSON.parse(JSON.stringify(meshModel)));
+const parsedMeshEl = parsedMesh.elements?.[0];
+assert.equal(parsedMeshEl?.type, 'mesh');
+assert.deepEqual(parsedMeshEl?.vertices?.b, [8, 0, 0]);
+assert.deepEqual(parsedMeshEl?.faces?.up?.vertices, ['a', 'b', 'c', 'd']);
+
+const exportedMesh = exportBBModel(parsedMesh);
+const exportedMeshEl = exportedMesh.elements?.[0];
+assert.equal(exportedMeshEl?.type, 'mesh');
+assert.deepEqual(exportedMeshEl?.vertices?.c, [8, 0, 8]);
+assert.deepEqual(exportedMeshEl?.faces?.up?.uv, { a: [0, 0], b: [8, 0], c: [8, 8], d: [0, 8] });
+
+console.log('bbmodel workbench OK (blank rig, cubes, bones, UVs, box/mirror UVs, meshes and clips round-trip)');

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  boxFaceUVRects,
   parseBBModel,
   parseAnimations,
   sampleChannel,
@@ -7,6 +8,7 @@ import {
   type BBElement,
   type BBBone,
   type BBModel,
+  type BoxUVFace,
   type ParsedAnimation,
 } from './BBModel';
 
@@ -47,7 +49,7 @@ function getChecker(): string {
 }
 
 const FACES: Array<{
-  key: string;
+  key: BoxUVFace;
   normal: [number, number, number];
   corners: (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => Array<[number, number, number]>;
 }> = [
@@ -87,29 +89,72 @@ function makeTexture(source: string | undefined, onLoad?: () => void): THREE.Tex
   return tex;
 }
 
+function addMeshElement(
+  parent: THREE.Group,
+  element: BBElement,
+  reference: [number, number, number],
+  textures: THREE.Material[],
+  textureSizes: Array<[number, number]>,
+) {
+  const vertices = element.vertices ?? {};
+  const byTexture = new Map<number, { pos: number[]; uv: number[]; idx: number[] }>();
+  for (const faceData of Object.values(element.faces ?? {})) {
+    if (!faceData || faceData.texture === null) continue;
+    const ids = faceData.vertices ?? [];
+    if (ids.length < 3) continue;
+    const textureIndex = Math.max(0, Math.min(textures.length - 1, Number(faceData.texture ?? 0)));
+    const size = textureSizes[textureIndex] ?? [16, 16];
+    if (!byTexture.has(textureIndex)) byTexture.set(textureIndex, { pos: [], uv: [], idx: [] });
+    const bucket = byTexture.get(textureIndex)!;
+    const uvMap = faceData.uv && !Array.isArray(faceData.uv) ? faceData.uv : null;
+    const point = (id: string) => vertices[id] ?? [0, 0, 0];
+    const uv = (id: string) => {
+      const pair = uvMap?.[id];
+      return pair && pair.length >= 2 ? [Number(pair[0]), Number(pair[1])] : [0, 0];
+    };
+    for (let i = 1; i < ids.length - 1; i++) {
+      const base = bucket.pos.length / 3;
+      for (const id of [ids[0], ids[i], ids[i + 1]]) {
+        const p = point(id);
+        const t = uv(id);
+        bucket.pos.push(p[0] - reference[0], p[1] - reference[1], p[2] - reference[2]);
+        bucket.uv.push(t[0] / size[0], 1 - t[1] / size[1]);
+      }
+      bucket.idx.push(base, base + 1, base + 2);
+    }
+  }
+
+  for (const [textureIndex, bucket] of byTexture) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(bucket.pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(bucket.uv, 2));
+    geo.setIndex(bucket.idx);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, textures[textureIndex] ?? textures[0]);
+    mesh.name = element.name ?? 'mesh';
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.visible = element.visibility !== false;
+    parent.add(mesh);
+  }
+}
+
 function addElement(
   parent: THREE.Group,
   element: BBElement,
   containerOrigin: [number, number, number],
   textures: THREE.Material[],
   textureSizes: Array<[number, number]>,
+  modelBoxUV = false,
 ) {
-  const inflate = Number(element.inflate ?? 0);
-  const x0 = Math.min(element.from[0], element.to[0]) - inflate;
-  const x1 = Math.max(element.from[0], element.to[0]) + inflate;
-  const y0 = Math.min(element.from[1], element.to[1]) - inflate;
-  const y1 = Math.max(element.from[1], element.to[1]) + inflate;
-  const z0 = Math.min(element.from[2], element.to[2]) - inflate;
-  const z1 = Math.max(element.from[2], element.to[2]) + inflate;
-
   const rotating = !!element.rotation && element.rotation.some((v) => Math.abs(v) > 0.0001);
   const pivot = element.origin ?? [0, 0, 0];
   const reference = rotating ? pivot : containerOrigin;
 
   let targetParent = parent;
-  let pivotGroup: THREE.Group | null = null;
   if (rotating) {
-    pivotGroup = new THREE.Group();
+    const pivotGroup = new THREE.Group();
     pivotGroup.name = `${element.name ?? 'element'}_pivot`;
     pivotGroup.position.set(pivot[0] - containerOrigin[0], pivot[1] - containerOrigin[1], pivot[2] - containerOrigin[2]);
     pivotGroup.rotation.order = 'ZYX';
@@ -122,21 +167,48 @@ function addElement(
     targetParent = pivotGroup;
   }
 
+  if (element.type === 'mesh') {
+    addMeshElement(targetParent, element, reference, textures, textureSizes);
+    return;
+  }
+
+  const inflate = Number(element.inflate ?? 0);
+  const x0 = Math.min(element.from[0], element.to[0]) - inflate;
+  const x1 = Math.max(element.from[0], element.to[0]) + inflate;
+  const y0 = Math.min(element.from[1], element.to[1]) - inflate;
+  const y1 = Math.max(element.from[1], element.to[1]) + inflate;
+  const z0 = Math.min(element.from[2], element.to[2]) - inflate;
+  const z1 = Math.max(element.from[2], element.to[2]) + inflate;
+  const usesBoxUV = element.type !== 'mesh' && (element.box_uv ?? modelBoxUV);
+  const rects = usesBoxUV ? boxFaceUVRects(element) : null;
+
   const byTexture = new Map<number, { pos: number[]; norm: number[]; uv: number[]; idx: number[] }>();
   const faces = element.faces ?? {};
   for (const face of FACES) {
     const faceData = faces[face.key];
-    if (!faceData || !faceData.uv || faceData.uv.length < 4) continue;
-    const textureIndex = Math.max(0, Math.min(textures.length - 1, Number(faceData.texture ?? 0)));
+    if (faceData?.texture === null) continue;
+    let rect: [number, number, number, number] | null = null;
+    if (faceData && Array.isArray(faceData.uv) && faceData.uv.length >= 4) {
+      rect = [Number(faceData.uv[0]), Number(faceData.uv[1]), Number(faceData.uv[2]), Number(faceData.uv[3])];
+    } else if (rects) {
+      rect = rects[face.key];
+    }
+    if (!rect) continue;
+    const textureIndex = Math.max(0, Math.min(textures.length - 1, Number(faceData?.texture ?? 0)));
     const size = textureSizes[textureIndex] ?? [16, 16];
     const corners = face.corners(x0, x1, y0, y1, z0, z1).map((p) => [p[0] - reference[0], p[1] - reference[1], p[2] - reference[2]] as [number, number, number]);
-    const [u1, v1, u2, v2] = faceData.uv;
+    const [u1, v1, u2, v2] = rect;
     // Face corners are BL, BR, TR, TL. Blockbench UV rect corners are TL, TR, BR, BL.
     const uvPixel = [
       [u1, v2], [u2, v2], [u2, v1], [u1, v1],
     ];
-    const rotation = ((Number(faceData.rotation ?? 0) / 90) % 4 + 4) % 4;
-    const rotated = uvPixel.map((_, i) => uvPixel[(i + rotation) % 4]);
+    const rotation = ((Number(faceData?.rotation ?? 0) / 90) % 4 + 4) % 4;
+    let rotated = uvPixel.map((_, i) => uvPixel[(i + rotation) % 4]);
+    if (faceData?.mirror) {
+      const lo = Math.min(u1, u2);
+      const hi = Math.max(u1, u2);
+      rotated = rotated.map(([u, v]) => [lo + hi - u, v]);
+    }
     if (!byTexture.has(textureIndex)) byTexture.set(textureIndex, { pos: [], norm: [], uv: [], idx: [] });
     const bucket = byTexture.get(textureIndex)!;
     const base = bucket.pos.length / 3;
@@ -162,7 +234,6 @@ function addElement(
     mesh.visible = element.visibility !== false;
     targetParent.add(mesh);
   }
-  void pivotGroup;
 }
 
 function buildBone(
@@ -176,6 +247,7 @@ function buildBone(
   textureSizes: Array<[number, number]>,
   bonesByName: Map<string, THREE.Group>,
   bonesByUuid: Map<string, THREE.Group>,
+  modelBoxUV: boolean,
 ) {
   const origin = bone.origin ?? [0, 0, 0];
   const group = new THREE.Group();
@@ -199,11 +271,11 @@ function buildBone(
     if (typeof child === 'string') {
       const el = elementsByUuid.get(child) ?? elementsByName.get(child);
       if (el) {
-        addElement(group, el, origin, materials, textureSizes);
+        addElement(group, el, origin, materials, textureSizes, modelBoxUV);
         added.add(el.uuid ?? el.name ?? child);
       }
     } else if (child && typeof child === 'object' && 'children' in child) {
-      buildBone(group, child as BBBone, origin, elementsByUuid, elementsByName, added, materials, textureSizes, bonesByName, bonesByUuid);
+      buildBone(group, child as BBBone, origin, elementsByUuid, elementsByName, added, materials, textureSizes, bonesByName, bonesByUuid, modelBoxUV);
     }
   }
 }
@@ -212,6 +284,7 @@ function buildBone(
 export function loadBlockbenchModel(raw: unknown, opts: LoadOptions = {}): LoadedModel {
   const source = parseBBModel(raw);
   const name = opts.name ?? source.name ?? 'Imported Model';
+  const modelBoxUV = source.meta?.box_uv === true;
   const root = new THREE.Group();
   root.name = `bb:${name}`;
   root.scale.setScalar((opts.scale ?? 1) / 16);
@@ -250,11 +323,11 @@ export function loadBlockbenchModel(raw: unknown, opts: LoadOptions = {}): Loade
     if (typeof node === 'string') {
       const el = elementsByUuid.get(node) ?? elementsByName.get(node);
       if (el) {
-        addElement(root, el, [0, 0, 0], materials, textureSizes);
+        addElement(root, el, [0, 0, 0], materials, textureSizes, modelBoxUV);
         added.add(el.uuid ?? el.name ?? node);
       }
     } else if (node && typeof node === 'object' && 'children' in node) {
-      buildBone(root, node as BBBone, [0, 0, 0], elementsByUuid, elementsByName, added, materials, textureSizes, bonesByName, bonesByUuid);
+      buildBone(root, node as BBBone, [0, 0, 0], elementsByUuid, elementsByName, added, materials, textureSizes, bonesByName, bonesByUuid, modelBoxUV);
     }
   }
 
@@ -263,7 +336,7 @@ export function loadBlockbenchModel(raw: unknown, opts: LoadOptions = {}): Loade
     const key = el.uuid ?? el.name;
     if (key && added.has(key)) continue;
     if (el.uuid && added.has(el.uuid)) continue;
-    addElement(root, el, [0, 0, 0], materials, textureSizes);
+    addElement(root, el, [0, 0, 0], materials, textureSizes, modelBoxUV);
   }
 
   const animations = new Map<string, ParsedAnimation>();

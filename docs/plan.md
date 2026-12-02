@@ -180,6 +180,29 @@ through `exportBBModel` into the canonical document, uses `model:*` keys and lea
 textures unresolved (placeholder checker) rather than fetching Mojang assets. Studio
 toasts now render inside the studio, because the HUD is hidden while editing.
 
+## 7. BlockForge adoption
+From the audit of `C:\Users\aottw\Downloads\blockforge (1)\blockforge`. Full rationale,
+non-goals and acceptance criteria live in `docs/blockforge-roadmap.md`.
+
+- [x] **Slice D1 — Blockbench import compatibility (P1)**: box UVs (model- and
+      element-level `box_uv` plus `uv_offset`), per-face and whole-element mirrored UVs,
+      and free-form `type: "mesh"` elements with per-vertex UVs. Mesh and box-UV data are
+      preserved through `exportBBModel`. Tests in `tests/bbmodel.test.ts`.
+- [ ] **Slice D2 — VoxelScript world tools (P2)**: `after`, `getBlock`, `setBlock`,
+      `fill`, `height`, `biome`, `explode`, matching visual actions and `place` event
+      coordinates.
+- [ ] **Slice D3 — presentation and regions (P3 + P4)**: `title`, `bossbar`, `sidebar`,
+      `timer` and `region` triggers, plus visual actions.
+- [ ] **Slice D4 — loot and drops (P5, queued)**: themed deterministic chest tables and
+      weighted block drops.
+
+Notes: `BBModel.ts` now exposes `boxFaceUVRects()`, which reproduces Blockbench's box
+unwrap (including the inverted down rectangle) and swaps/flips rectangles for
+`mirror_uv`. The loader prefers explicit per-face UVs, falls back to the box layout when
+the model or element opts in, triangulates free-form mesh fans and keeps the old
+per-face-UV and rotation behaviour unchanged. `BBModelEdit` keeps mesh vertices, face
+topology and box/mirror flags instead of normalizing every element back to a cube.
+
 ---
 
 ## Order
@@ -190,6 +213,7 @@ toasts now render inside the studio, because the HUD is hidden while editing.
 4. Model workbench
 5. Multiplayer Phase 2 remainder
 6. Blockwright adoption: Slice A → B → C (see `docs/blockwright-roadmap.md`)
+7. BlockForge adoption: Slice D1 → D2 → D3 → D4 (see `docs/blockforge-roadmap.md`)
 
 ## Verification per slice
 

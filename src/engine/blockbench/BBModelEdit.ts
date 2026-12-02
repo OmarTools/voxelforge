@@ -93,8 +93,10 @@ export function ensureIds(model: BBModel): BBModel {
   model.elements.forEach((el, index) => {
     el.uuid = el.uuid || `el_${base}_${index}`;
     el.name = el.name || `cube_${index + 1}`;
-    el.from = el.from ?? [0, 0, 0];
-    el.to = el.to ?? [1, 1, 1];
+    if (el.type !== 'mesh') {
+      el.from = el.from ?? [0, 0, 0];
+      el.to = el.to ?? [1, 1, 1];
+    }
     el.inflate = Number(el.inflate ?? 0);
     el.visibility = el.visibility !== false;
     el.export = el.export !== false;
@@ -311,6 +313,18 @@ function normalizeBone(
 }
 
 function normalizeElement(el: BBElement, fallbackName: string): BBElement {
+  if (el.type === 'mesh') {
+    return {
+      ...el,
+      uuid: el.uuid ?? uid('el'),
+      name: el.name || fallbackName,
+      type: 'mesh',
+      faces: el.faces ?? {},
+      vertices: el.vertices ?? {},
+      visibility: el.visibility !== false,
+      export: el.export !== false,
+    };
+  }
   const faces: BBElement['faces'] = {};
   for (const [key, face] of Object.entries(el.faces ?? {})) {
     if (!face) continue;
@@ -323,6 +337,7 @@ function normalizeElement(el: BBElement, fallbackName: string): BBElement {
       ...(face.rotation ? { rotation: round(Number(face.rotation)) } : {}),
       ...(face.cullface ? { cullface: face.cullface } : {}),
       ...(face.tint !== undefined ? { tint: Number(face.tint) } : {}),
+      ...(face.mirror ? { mirror: true } : {}),
     };
   }
   return {
@@ -337,6 +352,9 @@ function normalizeElement(el: BBElement, fallbackName: string): BBElement {
     faces,
     visibility: el.visibility !== false,
     export: el.export !== false,
+    ...(el.box_uv !== undefined ? { box_uv: el.box_uv } : {}),
+    ...(el.uv_offset ? { uv_offset: [round(Number(el.uv_offset[0] ?? 0)), round(Number(el.uv_offset[1] ?? 0))] as [number, number] } : {}),
+    ...(el.mirror_uv ? { mirror_uv: true } : {}),
   };
 }
 

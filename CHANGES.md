@@ -1,6 +1,15 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Blockbench box UV, mirror UV and mesh import** (`engine/blockbench/BBModel.ts`,
+  `engine/blockbench/BBModelLoader.ts`, `engine/blockbench/BBModelEdit.ts`,
+  `tests/bbmodel.test.ts`): `.bbmodel` cubes can now use Blockbench's standard box unwrap
+  (`meta.box_uv` or `element.box_uv` plus `uv_offset`) instead of per-face UV rectangles,
+  and mirrored UVs work both per element (`mirror_uv`, including Blockbench's east/west
+  swap) and per face (`mirror`). Free-form `type: "mesh"` elements are triangulated from
+  their vertex ids with per-vertex UVs and per-face textures, and mesh geometry, topology
+  and UV flags now survive `exportBBModel` instead of being flattened to cubes. Explicit
+  per-face UVs, UV rotation and the placeholder texture fallback are unchanged.
 - **Template discovery** (`engine/game/Menus.ts`, `style.css`): the world picker gains a
   search field that matches every term across name, subtitle, description and tags, plus
   genre chips derived from each template's primary tag with live counts and an **All**
