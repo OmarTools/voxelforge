@@ -1,6 +1,16 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Themed loot and weighted block drops** (`engine/world/Loot.ts`,
+  `engine/world/Blocks.ts`, `engine/game/Game.ts`, `tests/loot.test.ts`): chests now roll one
+  of five weighted tables — ruins, village, dungeon, cave and nether — chosen from the world
+  biome and depth. Rolls are seeded from the saved world seed plus the chest's block
+  position, so looting the same chest always gives the same items, duplicate picks merge and
+  unknown item keys are ignored. Coal ore drops 1–3 coal, redstone ore drops 2–4 dust and
+  gravel keeps a 10% chance of a buried bone. Block definitions can now declare independent
+  `drops` entries with `chance`, `min` and `max`; blocks without a table keep the existing
+  single `drop` string, `drop: 'none'` still means nothing, and the instant chest interaction
+  is unchanged.
 - **VoxelScript presentation and regions** (`engine/scripting/ScriptRuntime.ts`,
   `engine/scripting/ScriptWorldTools.ts`, `engine/scripting/ScriptTypes.ts`,
   `engine/game/HUD.ts`, `engine/game/Game.ts`, `engine/game/ScriptUI.ts`,

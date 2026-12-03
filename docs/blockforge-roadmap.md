@@ -100,13 +100,24 @@ Acceptance: a script can show a title and hide it, drive a custom bar and sideba
 countdown, and fire enter/leave/inside once each as the player crosses a box. Reloading a
 save restores the script source and re-registers regions.
 
-## Slice D4 — Loot and drops (P5, queued)
+## Slice D4 — Loot and drops (P5)
 
 - Replace the single chest pool with small themed tables (ruins, village, dungeon, cave,
   nether) and deterministic per-chest rolls based on world seed and chest position.
 - Allow block definitions to declare weighted drops (`chance`, `min`, `max`) while keeping
   the current single `drop` string valid.
 - Keep the existing instant chest interaction; no container UI is added.
+
+Theme selection reuses existing world data instead of adding new structures: ashlands
+chests use the nether table, chests below Y 18 use dungeon, chests below Y 26 use cave,
+surface plains/savanna chests use village, and every other surface chest uses ruins.
+Picks are weighted; duplicate picks merge into one stack.
+
+Acceptance: reopening a world with the same seed and looting the same chest position always
+yields the same items; every table emits only registry items within its count ranges;
+`drop: 'none'` still yields nothing and single-string drops are unchanged; `chance`, `min`
+and `max` work independently per entry, and unknown item keys are ignored rather than
+spawning invalid drops.
 
 ## Explicit non-goals
 
@@ -130,7 +141,7 @@ save restores the script source and re-registers regions.
 1. [x] Slice D1 — Blockbench import compatibility
 2. [x] Slice D2 — VoxelScript world tools
 3. [x] Slice D3 — presentation and regions
-4. [ ] Slice D4 — loot and drops (queued)
+4. [x] Slice D4 — loot and drops
 
 Verification for each slice: `npx tsc --noEmit`, `npm test`, `npm run build`, plus a manual
 browser pass on the dev server. Each slice is committed separately.

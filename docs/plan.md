@@ -193,7 +193,7 @@ non-goals and acceptance criteria live in `docs/blockforge-roadmap.md`.
       coordinates.
 - [x] **Slice D3 — presentation and regions (P3 + P4)**: `title`, `bossbar`, `sidebar`,
       `timer` and `region` triggers, plus visual actions.
-- [ ] **Slice D4 — loot and drops (P5, queued)**: themed deterministic chest tables and
+- [x] **Slice D4 — loot and drops (P5)**: themed deterministic chest tables and
       weighted block drops.
 
 D2 notes: `ScriptWorldTools.ts` owns the coordinate clamps, fill-box normalization, hollow
@@ -216,6 +216,19 @@ Visual actions mirror the API (with hide toggles), and the Script Studio help/ex
 the new surface. QA confirmed show/hide for all four overlays, countdown ticks, enter/leave/
 inside at 10 Hz across teleports, action save round-trip, and a saved-project reload that
 restored the source and re-registered its region. Tests in `tests/scripting.test.ts`.
+
+D4 notes: `Loot.ts` owns five weighted tables (ruins, village, dungeon, cave, nether), a
+position/seed RNG and the theme rule. Ashlands chests use nether, chests below Y 18 use
+dungeon, below Y 26 use cave, surface plains/savanna chests use village and other surface
+chests use ruins. Duplicate picks merge, unknown item keys are filtered and the same seed +
+position always yields the same loot. `BlockDef.drops` adds independent `chance`/`min`/`max`
+entries; blocks without a table keep the old single `drop` string (falling back to their own
+key), and `drop: 'none'` still means nothing. Coal ore now drops 1–3 coal, redstone ore drops
+2–4 dust and gravel has a 10% bone chance. `Game.lootChest()` uses the saved world seed plus
+the chest's block position and biome, while `breakBlock()` iterates the weighted rolls. QA
+confirmed the right-click chest path, village/cave/dungeon tables matching the pure helper,
+an empty reopen, identical loot after reloading the saved seed, coal ore 2 coal, stone →
+cobblestone and gravel/bone drops. Tests in `tests/loot.test.ts`.
 
 Notes: `BBModel.ts` now exposes `boxFaceUVRects()`, which reproduces Blockbench's box
 unwrap (including the inverted down rectangle) and swaps/flips rectangles for

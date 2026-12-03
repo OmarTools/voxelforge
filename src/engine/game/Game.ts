@@ -5,6 +5,7 @@ import { Particles } from '../render/Particles';
 import { VoxelWorld, type BlockHit, type EditRecord } from '../world/VoxelWorld';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world/Chunk';
 import { block, blockById, isSolidId } from '../world/Blocks';
+import { rollBlockDrops, rollChestLoot } from '../world/Loot';
 import { BIOME_BY_ID } from '../world/TerrainGenerator';
 import { Player } from './Player';
 import { EntityManager, type GameEntity, type SpawnOptions } from '../entities/EntityManager';
@@ -1849,9 +1850,8 @@ export class Game {
     if (!this.creativeMode) {
       this.player.inventory.damageHeld(1);
       if (!simHandled && this.rules.dropItems !== false && !def.unlisted) {
-        const dropKey = def.drop && def.drop !== 'none' ? def.drop : def.key;
-        if (ITEM_BY_KEY.has(dropKey)) {
-          this.entities.spawnDrop(dropKey, 1, new THREE.Vector3(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5));
+        for (const drop of rollBlockDrops(def)) {
+          this.entities.spawnDrop(drop.item, drop.count, new THREE.Vector3(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5));
         }
       }
     }
@@ -2053,16 +2053,16 @@ export class Game {
       return;
     }
     this.pendingChests.add(key);
-    const loot = ['iron_ingot', 'bread', 'coal', 'torch', 'arrow', 'gold_ingot', 'emerald', 'cooked_beef', 'stone_pickaxe'];
-    const picks = 2 + Math.floor(Math.random() * 2);
+    const biomeKey = this.world
+      ? BIOME_BY_ID.get(this.world.getBiomeId(hit.x, hit.z))?.key ?? 'plains'
+      : 'plains';
+    const result = rollChestLoot(this.seed, hit.x, hit.y, hit.z, biomeKey);
     const given: string[] = [];
-    for (let i = 0; i < picks; i++) {
-      const itemKey = loot[Math.floor(Math.random() * loot.length)];
-      const def = itemOrNull(itemKey);
+    for (const roll of result.rolls) {
+      const def = itemOrNull(roll.item);
       if (!def) continue;
-      const amount = def.stack > 1 ? 1 + Math.floor(Math.random() * 4) : 1;
-      this.player.inventory.add(itemKey, amount);
-      given.push(`${def.name} ×${amount}`);
+      this.player.inventory.add(roll.item, roll.count);
+      given.push(`${def.name} ×${roll.count}`);
     }
     this.audio.play('pickup');
     this.particles.sparkle(new THREE.Vector3(hit.x + 0.5, hit.y + 1, hit.z + 0.5), '#f6d98a', 14);

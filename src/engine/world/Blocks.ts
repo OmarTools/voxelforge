@@ -1,3 +1,5 @@
+import type { BlockDropDef } from './Loot';
+
 export type BlockCategory = 'natural' | 'building' | 'decoration' | 'wool' | 'concrete' | 'special' | 'plants';
 export type BlockSound = 'stone' | 'dirt' | 'grass' | 'wood' | 'glass' | 'sand' | 'cloth' | 'metal' | 'water' | 'plant' | 'gravel';
 
@@ -26,6 +28,8 @@ export interface BlockDef {
   light: number;
   sound: BlockSound;
   drop?: string;
+  /** Weighted drops; when present it replaces the single `drop` string. */
+  drops?: BlockDropDef[];
   description: string;
   /** Excluded from normal survival drops and not placeable from the inventory. */
   unlisted?: boolean;
@@ -132,7 +136,7 @@ cube('dirt', 'Dirt', 'natural', 'dirt', { color: '#79553a', hardness: 0.45, soun
 cube('grass_block', 'Grass Block', 'natural', 'grass_side', { top: 'grass_top', bottom: 'dirt', color: '#65a544', hardness: 0.55, sound: 'grass', drop: 'dirt', description: 'Dirt with a living green top.' });
 cube('sand', 'Sand', 'natural', 'sand', { color: '#dcc88f', hardness: 0.4, sound: 'sand', description: 'Warm, fine-grained sand.' });
 cube('sandstone', 'Sandstone', 'natural', 'sandstone_side', { top: 'sandstone_top', color: '#d8c58e', hardness: 0.9, sound: 'stone', description: 'Layered desert rock.' });
-cube('gravel', 'Gravel', 'natural', 'gravel', { color: '#8a8580', hardness: 0.5, sound: 'gravel', description: 'Loose pebbles and stones.' });
+cube('gravel', 'Gravel', 'natural', 'gravel', { color: '#8a8580', hardness: 0.5, sound: 'gravel', drops: [{ item: 'gravel' }, { item: 'bone', chance: 0.1 }], description: 'Loose pebbles and stones, with the odd buried bone.' });
 cube('cobblestone', 'Cobblestone', 'building', 'cobblestone', { color: '#7b7b7b', hardness: 1.5, sound: 'stone', description: 'Rough, reliable building stone.' });
 cube('oak_log', 'Oak Log', 'natural', 'oak_log_side', { top: 'oak_log_top', color: '#7d5f3b', hardness: 1.15, sound: 'wood', description: 'A sturdy oak log. Craft it into planks.' });
 cube('oak_planks', 'Oak Planks', 'building', 'oak_planks', { color: '#b68a55', hardness: 0.85, sound: 'wood', description: 'Classic wooden planks.' });
@@ -145,11 +149,11 @@ cube('spruce_planks', 'Spruce Planks', 'building', 'spruce_planks', { color: '#8
 cube('spruce_leaves', 'Spruce Leaves', 'natural', 'spruce_leaves', { color: '#3f6d3c', hardness: 0.25, sound: 'plant', description: 'Deep green evergreen needles.' });
 cube('snow_block', 'Snow Block', 'natural', 'snow', { color: '#eef4f4', hardness: 0.35, sound: 'cloth', description: 'Packed, powdery snow.' });
 cube('ice', 'Ice', 'natural', 'ice', { color: '#a9d7e8', hardness: 0.5, sound: 'glass', opaque: false, speedMultiplier: 1.12, friction: 0.16, description: 'Slippery frozen water. You will slide.' });
-cube('coal_ore', 'Coal Ore', 'natural', 'coal_ore', { color: '#5f5f5f', hardness: 1.9, sound: 'stone', description: 'Stone studded with black coal.' });
+cube('coal_ore', 'Coal Ore', 'natural', 'coal_ore', { color: '#5f5f5f', hardness: 1.9, sound: 'stone', drops: [{ item: 'coal', min: 1, max: 3 }], description: 'Stone studded with black coal.' });
 cube('iron_ore', 'Iron Ore', 'natural', 'iron_ore', { color: '#7e7a70', hardness: 2.1, sound: 'stone', description: 'Rock veined with iron.' });
 cube('gold_ore', 'Gold Ore', 'natural', 'gold_ore', { color: '#85806c', hardness: 2.3, sound: 'stone', description: 'Rock glittering with gold.' });
 cube('diamond_ore', 'Diamond Ore', 'natural', 'diamond_ore', { color: '#70827d', hardness: 2.7, sound: 'stone', description: 'Precious blue diamonds in stone.' });
-cube('redstone_ore', 'Redstone Ore', 'natural', 'redstone_ore', { color: '#756565', hardness: 2.1, sound: 'stone', description: 'A stone laced with glowing red dust.' });
+cube('redstone_ore', 'Redstone Ore', 'natural', 'redstone_ore', { color: '#756565', hardness: 2.1, sound: 'stone', drops: [{ item: 'redstone', min: 2, max: 4 }], description: 'A stone laced with glowing red dust.' });
 cube('obsidian', 'Obsidian', 'natural', 'obsidian', { color: '#2b2138', hardness: 4.5, sound: 'stone', description: 'Volcanic glass, dark as night.' });
 cube('clay', 'Clay', 'natural', 'clay', { color: '#9ea6ad', hardness: 0.5, sound: 'dirt', description: 'Smooth grey clay.' });
 cube('terracotta', 'Terracotta', 'natural', 'terracotta', { color: '#a35f43', hardness: 1.2, sound: 'stone', description: 'Fired earthen clay.' });
