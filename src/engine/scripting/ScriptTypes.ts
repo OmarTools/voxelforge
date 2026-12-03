@@ -10,7 +10,8 @@ export type ScriptConditionType =
   | 'chance' | 'vehicle';
 
 export type ScriptActionType =
-  | 'say' | 'give' | 'spawn' | 'camera' | 'time' | 'weather'
+  | 'say' | 'give' | 'spawn' | 'set_block' | 'fill_blocks' | 'explode'
+  | 'camera' | 'time' | 'weather'
   | 'win' | 'lose' | 'set_var' | 'add_var' | 'teleport' | 'sound'
   | 'effect' | 'objective' | 'rule' | 'boost' | 'wait';
 
@@ -79,6 +80,10 @@ export interface ScriptEventPayload {
   source?: string;
   key?: string;
   target?: string;
+  /** World position for `place` (and future block events). */
+  x?: number;
+  y?: number;
+  z?: number;
 }
 
 const modeOptions = CAMERA_MODES.map((mode) => ({ value: mode.key, label: mode.label }));
@@ -90,6 +95,9 @@ const soundOptions = [
 
 const itemParam = (key = 'item', label = 'Item key'): ScriptParamSpec => ({
   key, label, type: 'text', placeholder: 'e.g. coin, iron_sword, bread', defaultValue: 'coin',
+});
+const blockParam = (key = 'block', label = 'Block key', value = 'stone'): ScriptParamSpec => ({
+  key, label, type: 'text', placeholder: 'e.g. stone, oak_planks, glass', defaultValue: value,
 });
 const numberParam = (key: string, label: string, value = 1, min = 0, max = 9999): ScriptParamSpec => ({
   key, label, type: 'number', defaultValue: value, min, max, step: 1,
@@ -155,6 +163,23 @@ export const SCRIPT_ACTIONS: ScriptCatalogEntry[] = [
       { value: 'guard', label: 'Guard' }, { value: 'ranged', label: 'Ranged' }, { value: 'flee', label: 'Flee' },
       { value: 'stationary', label: 'Stationary' }, { value: 'flying', label: 'Flying' }, { value: 'exploder', label: 'Exploder' },
     ] },
+    { key: 'relative', label: 'Relative to player', type: 'checkbox', defaultValue: true },
+  ] },
+  { value: 'set_block', label: 'Set block', description: 'Places one block. Relative coordinates are measured from the player.', params: [
+    blockParam(),
+    numberParam('x', 'X', 0, -256, 256), numberParam('y', 'Y', 0, -64, 64), numberParam('z', 'Z', 0, -256, 256),
+    { key: 'relative', label: 'Relative to player', type: 'checkbox', defaultValue: true },
+  ] },
+  { value: 'fill_blocks', label: 'Fill blocks', description: 'Fills a box; hollow keeps only the shell.', params: [
+    blockParam('block', 'Block key', 'oak_planks'),
+    numberParam('x1', 'Corner 1 X', -2, -256, 256), numberParam('y1', 'Corner 1 Y', 0, -64, 64), numberParam('z1', 'Corner 1 Z', -2, -256, 256),
+    numberParam('x2', 'Corner 2 X', 2, -256, 256), numberParam('y2', 'Corner 2 Y', 0, -64, 64), numberParam('z2', 'Corner 2 Z', 2, -256, 256),
+    { key: 'hollow', label: 'Hollow shell', type: 'checkbox', defaultValue: false },
+    { key: 'relative', label: 'Relative to player', type: 'checkbox', defaultValue: true },
+  ] },
+  { value: 'explode', label: 'Explode', description: 'Breaks nearby blocks and damages entities. Keep it away from the player.', params: [
+    numberParam('x', 'X', 4, -256, 256), numberParam('y', 'Y', 0, -64, 64), numberParam('z', 'Z', 4, -256, 256),
+    { key: 'radius', label: 'Radius', type: 'number', defaultValue: 3, min: 0.5, max: 16, step: 0.5 },
     { key: 'relative', label: 'Relative to player', type: 'checkbox', defaultValue: true },
   ] },
   { value: 'camera', label: 'Switch camera', description: '', params: [

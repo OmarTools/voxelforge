@@ -26,6 +26,15 @@ import { createSim, type SimSystem } from './sim/SimTypes';
 import { PostFX } from '../render/PostFX';
 import { WorldFX } from '../render/WorldFX';
 import { emptyScriptProject, type ScriptProject } from '../scripting/ScriptTypes';
+import {
+  SCRIPT_FILL_LIMIT,
+  clampScriptXZ,
+  clampScriptY,
+  fillCellCount,
+  forEachFillCell,
+  normalizeFillBox,
+  resolveScriptBlockKey,
+} from '../scripting/ScriptWorldTools';
 import { DialogueUI, Menus, loadSettings, openShop, saveSettings, type GameSettings } from './Menus';
 import {
   getTemplate,
@@ -625,12 +634,134 @@ export class Game {
     return this.stats.kills * 10 + this.player.coins + this.player.xp + this.player.level * 20;
   }
 
+  scriptGetBlock(x: number, y: number, z: number): string {
+    if (!this.world) return 'air';
+    const xi = clampScriptXZ(x);
+    const yi = clampScriptY(y, WORLD_HEIGHT);
+    const zi = clampScriptXZ(z);
+    this.ensureScriptChunk(xi, zi);
+    return blockById(this.world.getBlock(xi, yi, zi)).key;
+  }
+
+  /** First open Y above the highest block in a column (0 when empty). */
+  scriptHeight(x: number, z: number): number {
+    if (!this.world) return 0;
+    const xi = clampScriptXZ(x);
+    const zi = clampScriptXZ(z);
+    this.ensureScriptChunk(xi, zi);
+    for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
+      if (this.world.getBlock(xi, y, zi)) return y + 1;
+    }
+    return 0;
+  }
+
+  scriptBiome(x: number, z: number): string {
+    if (!this.world) return 'Overworld';
+    const xi = clampScriptXZ(x);
+    const zi = clampScriptXZ(z);
+    this.ensureScriptChunk(xi, zi);
+    return BIOME_BY_ID.get(this.world.getBiomeId(xi, zi))?.name ?? 'Overworld';
+  }
+
+  scriptSetBlock(x: number, y: number, z: number, blockKey: string): boolean {
+    if (!this.world) return false;
+    const key = resolveScriptBlockKey(blockKey);
+    if (!key) {
+      this.toast(`Unknown block: ${blockKey}`, 'warn');
+      return false;
+    }
+    const xi = clampScriptXZ(x);
+    const yi = clampScriptY(y, WORLD_HEIGHT);
+    const zi = clampScriptXZ(z);
+    this.ensureScriptChunk(xi, zi);
+    const id = block(key).id;
+    if (!this.world.setBlock(xi, yi, zi, id, true)) return false;
+    this.onBlockEdited?.(xi, yi, zi, id);
+    return true;
+  }
+
+  scriptFill(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    blockKey: string,
+    hollow: boolean,
+  ): number {
+    if (!this.world) return 0;
+    const key = resolveScriptBlockKey(blockKey);
+    if (!key) {
+      this.toast(`Unknown block: ${blockKey}`, 'warn');
+      return 0;
+    }
+    const box = normalizeFillBox(x1, y1, z1, x2, y2, z2, WORLD_HEIGHT);
+    const cells = fillCellCount(box, hollow);
+    if (cells > SCRIPT_FILL_LIMIT) {
+      this.toast(`Fill is too large (${cells} cells, max ${SCRIPT_FILL_LIMIT}).`, 'warn');
+      return 0;
+    }
+    const id = block(key).id;
+    let changed = 0;
+    forEachFillCell(box, hollow, (x, y, z) => {
+      this.ensureScriptChunk(x, z);
+      if (!this.world.setBlock(x, y, z, id, true)) return;
+      changed += 1;
+      this.onBlockEdited?.(x, y, z, id);
+    });
+    return changed;
+  }
+
+  scriptExplode(x: number, y: number, z: number, radius: number): boolean {
+    if (!this.world || !this.entities) return false;
+    const power = Math.max(0.5, Math.min(16, Number(radius) || 3));
+    const cx = clampScriptXZ(x);
+    const cy = clampScriptY(y, WORLD_HEIGHT);
+    const cz = clampScriptXZ(z);
+    const r = Math.ceil(power);
+    const before = new Map<string, number>();
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (dx * dx + dy * dy + dz * dz > power * power) continue;
+          const bx = cx + dx;
+          const by = cy + dy;
+          const bz = cz + dz;
+          if (by < 0 || by >= WORLD_HEIGHT) continue;
+          this.ensureScriptChunk(bx, bz);
+          before.set(`${bx},${by},${bz}`, this.world.getBlock(bx, by, bz));
+        }
+      }
+    }
+    this.entities.explode(cx, cy, cz, power, Math.max(4, Math.round(power * 3)), true);
+    for (const [key, id] of before) {
+      const [bx, by, bz] = key.split(',').map(Number);
+      const after = this.world.getBlock(bx, by, bz);
+      if (after !== id) this.onBlockEdited?.(bx, by, bz, after);
+    }
+    return true;
+  }
+
+  private ensureScriptChunk(x: number, z: number): void {
+    if (!this.world) return;
+    const cx = Math.floor(x) >> 4;
+    const cz = Math.floor(z) >> 4;
+    if (!this.world.getChunk(cx, cz)) this.world.generateChunkNow(cx, cz);
+  }
+
   private scriptHost(): ScriptHost {
     return {
       toast: (message, kind) => this.toast(message, kind),
       getScriptPlayer: () => this.getScriptPlayer(),
       scriptGiveItem: (item, count) => this.scriptGiveItem(item, count),
       scriptSpawnEntity: (entity, x, y, z, options) => this.scriptSpawnEntity(entity, x, y, z, options),
+      scriptGetBlock: (x, y, z) => this.scriptGetBlock(x, y, z),
+      scriptHeight: (x, z) => this.scriptHeight(x, z),
+      scriptBiome: (x, z) => this.scriptBiome(x, z),
+      scriptSetBlock: (x, y, z, block) => this.scriptSetBlock(x, y, z, block),
+      scriptFill: (x1, y1, z1, x2, y2, z2, block, hollow) => this.scriptFill(x1, y1, z1, x2, y2, z2, block, hollow),
+      scriptExplode: (x, y, z, radius) => this.scriptExplode(x, y, z, radius),
       scriptSetCamera: (mode) => this.scriptSetCamera(mode),
       scriptSetVehicle: (enabled, style) => this.scriptSetVehicle(enabled, style),
       scriptSetTime: (hour) => this.scriptSetTime(hour),
@@ -1866,7 +1997,7 @@ export class Game {
       this.player.refreshHeldItem();
       this.stats.blocksPlaced += 1;
       this.recordPlace(blockKey);
-      this.scripts.emit('place', { block: blockKey });
+      this.scripts.emit('place', { block: blockKey, x, y, z });
       this.audio.play('place', y % 4);
       this.particles.dust(new THREE.Vector3(x + 0.5, y + 0.2, z + 0.5), def.mapColor, 5);
       this.sim?.onBlockPlaced?.(blockKey, x, y, z);

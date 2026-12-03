@@ -1,6 +1,17 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **VoxelScript world tools** (`engine/scripting/ScriptWorldTools.ts`,
+  `engine/scripting/ScriptRuntime.ts`, `engine/scripting/ScriptTypes.ts`,
+  `engine/game/Game.ts`, `engine/game/ScriptUI.ts`, `tests/scripting.test.ts`): scripts can
+  now read `getBlock`, `height` and `biome`, place with `setBlock`, build with `fill`
+  (including hollow shells), and carve with `explode`; `after(seconds, fn)` adds a
+  cancellable one-shot timer. Visual rules gain **Set block**, **Fill blocks** and
+  **Explode** actions with absolute/relative coordinates, a hollow option and the same
+  block-key validation. Edits are clamped (Y 0–95, X/Z ±1,000,000), fills are capped at
+  8,192 cells, chunks generate on demand, and every change relays through the normal world
+  edit path so multiplayer is preserved. `place` events now carry `x`/`y`/`z`; the Script
+  Studio API help and a **Build & blast** example cover the new calls.
 - **Blockbench box UV, mirror UV and mesh import** (`engine/blockbench/BBModel.ts`,
   `engine/blockbench/BBModelLoader.ts`, `engine/blockbench/BBModelEdit.ts`,
   `tests/bbmodel.test.ts`): `.bbmodel` cubes can now use Blockbench's standard box unwrap

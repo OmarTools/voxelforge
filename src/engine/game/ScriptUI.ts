@@ -91,6 +91,27 @@ onEvent('key', (event) => {
 });
 `,
   },
+  {
+    label: 'Build & blast',
+    code: `onStart(() => {
+  const x = Math.floor(player.x);
+  const z = Math.floor(player.z);
+  const y = height(x, z);
+  fill(x - 3, y, z - 3, x + 3, y, z + 3, 'stone_bricks');
+  fill(x - 2, y + 1, z - 2, x + 2, y + 3, z + 2, 'glass', { hollow: true });
+  setBlock(x, y + 1, z, 'glowstone');
+  say('Standing in ' + biome(x, z) + ', on ' + getBlock(x, y - 1, z) + '.', 'good');
+});
+
+onEvent('key', (event) => {
+  if (event.key !== 'KeyG') return;
+  const x = Math.floor(player.x);
+  const z = Math.floor(player.z);
+  explode(x, height(x, z) + 1, z, 3);
+  after(2, () => say('Boom.', 'bad'));
+});
+`,
+  },
 ];
 
 export class ScriptUI {
@@ -548,8 +569,11 @@ export class ScriptUI {
       <textarea class="script-code" data-script-source spellcheck="false" aria-label="VoxelScript code">${escapeHtml(this.project.source)}</textarea>
       <div class="script-api-help">
         <span><b>onStart(fn)</b></span><span><b>onTick(fn)</b></span><span><b>onEvent(name, fn)</b></span>
-        <span><b>every(sec, fn)</b></span><span><b>say(text)</b></span><span><b>give(item, n)</b></span>
-        <span><b>spawn(entity, x, y, z)</b></span><span><b>camera(mode)</b></span><span><b>win()</b></span>
+        <span><b>every(sec, fn)</b></span><span><b>after(sec, fn)</b></span><span><b>say(text)</b></span>
+        <span><b>give(item, n)</b></span><span><b>spawn(entity, x, y, z)</b></span><span><b>camera(mode)</b></span>
+        <span><b>getBlock(x, y, z)</b></span><span><b>setBlock(x, y, z, key)</b></span>
+        <span><b>fill(x1, y1, z1, x2, y2, z2, key, opts)</b></span><span><b>height(x, z)</b></span>
+        <span><b>biome(x, z)</b></span><span><b>explode(x, y, z, r)</b></span><span><b>win()</b></span>
         <span><b>setVar(name, n)</b></span><span><b>getVar(name)</b></span><span><b>player.x</b></span>
       </div>
       <div class="script-code-status ${this.game.scripts?.getCompileError() ? 'bad' : ''}">${escapeHtml(this.game.scripts?.getCompileError() || 'No compile errors.')}</div>

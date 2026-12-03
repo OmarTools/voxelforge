@@ -188,13 +188,24 @@ non-goals and acceptance criteria live in `docs/blockforge-roadmap.md`.
       element-level `box_uv` plus `uv_offset`), per-face and whole-element mirrored UVs,
       and free-form `type: "mesh"` elements with per-vertex UVs. Mesh and box-UV data are
       preserved through `exportBBModel`. Tests in `tests/bbmodel.test.ts`.
-- [ ] **Slice D2 — VoxelScript world tools (P2)**: `after`, `getBlock`, `setBlock`,
+- [x] **Slice D2 — VoxelScript world tools (P2)**: `after`, `getBlock`, `setBlock`,
       `fill`, `height`, `biome`, `explode`, matching visual actions and `place` event
       coordinates.
 - [ ] **Slice D3 — presentation and regions (P3 + P4)**: `title`, `bossbar`, `sidebar`,
       `timer` and `region` triggers, plus visual actions.
 - [ ] **Slice D4 — loot and drops (P5, queued)**: themed deterministic chest tables and
       weighted block drops.
+
+D2 notes: `ScriptWorldTools.ts` owns the coordinate clamps, fill-box normalization, hollow
+cell counting and block-key validation shared by every edit path. Fills cap at 8,192 cells,
+X/Z at ±1,000,000 and Y to 0–95; unknown keys toast instead of writing. Code edits and
+visual rules both call the same `Game` host methods, generate the target chunk on demand,
+and relay through `onBlockEdited` for multiplayer. Visual actions support absolute or
+player-relative coordinates, hollow fills and the existing entity explosion path. QA
+confirmed gold fill / stone-brick placement (an earlier "failure" was just invalid
+`diamond_block`/`emerald_block` keys — this registry has `diamond_ore` but no mineral
+blocks), a 72→21 solid-block crater, real placement carrying `place` coordinates, and
+`after(2)` firing exactly once while unpaused. Tests in `tests/scripting.test.ts`.
 
 Notes: `BBModel.ts` now exposes `boxFaceUVRects()`, which reproduces Blockbench's box
 unwrap (including the inverted down rectangle) and swaps/flips rectangles for

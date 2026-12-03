@@ -128,7 +128,7 @@ save restores the script source and re-registers regions.
 ## Order and status
 
 1. [x] Slice D1 — Blockbench import compatibility
-2. [ ] Slice D2 — VoxelScript world tools
+2. [x] Slice D2 — VoxelScript world tools
 3. [ ] Slice D3 — presentation and regions
 4. [ ] Slice D4 — loot and drops (queued)
 

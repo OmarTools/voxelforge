@@ -30,6 +30,12 @@ export interface ScriptHost {
   getScriptPlayer(): ScriptPlayerSnapshot;
   scriptGiveItem(item: string, count: number): void;
   scriptSpawnEntity(entity: string, x: number, y: number, z: number, options: { name?: string; behavior?: string }): boolean;
+  scriptGetBlock(x: number, y: number, z: number): string;
+  scriptHeight(x: number, z: number): number;
+  scriptBiome(x: number, z: number): string;
+  scriptSetBlock(x: number, y: number, z: number, block: string): boolean;
+  scriptFill(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, block: string, hollow: boolean): number;
+  scriptExplode(x: number, y: number, z: number, radius: number): boolean;
   scriptSetCamera(mode: CameraMode): void;
   scriptSetVehicle(enabled: boolean, style?: 'kart' | 'car'): void;
   scriptSetTime(hour: number): void;
@@ -53,6 +59,7 @@ interface TextHandlers {
   tick: Array<(dt: number) => void>;
   events: Record<string, Array<(payload: ScriptEventPayload) => void>>;
   timers: Array<{ seconds: number; next: number; fn: () => void }>;
+  after: Array<{ at: number; fn: () => void }>;
 }
 
 interface PendingAction {
@@ -74,7 +81,7 @@ export class ScriptRuntime {
   private ruleLastRun = new Map<string, number>();
   private ruleStarted = new Set<string>();
   private pending: PendingAction[] = [];
-  private text: TextHandlers = { start: [], tick: [], events: {}, timers: [] };
+  private text: TextHandlers = { start: [], tick: [], events: {}, timers: [], after: [] };
   private variables: Record<string, number> = {};
   private errorCount = 0;
   private compileError = '';
@@ -171,6 +178,15 @@ export class ScriptRuntime {
       timer.next = this.time + Math.max(0.05, timer.seconds);
       this.safe(timer.fn);
     }
+    this.runOneShotTimers();
+  }
+
+  private runOneShotTimers(): void {
+    if (!this.text.after.length) return;
+    const due = this.text.after.filter((entry) => entry.at <= this.time);
+    if (!due.length) return;
+    this.text.after = this.text.after.filter((entry) => entry.at > this.time);
+    for (const entry of due) this.safe(entry.fn);
   }
 
   emit(type: string, payload: ScriptEventPayload): void {
@@ -201,7 +217,7 @@ export class ScriptRuntime {
   private compiled = false;
 
   private compileText(): void {
-    this.text = { start: [], tick: [], events: {}, timers: [] };
+    this.text = { start: [], tick: [], events: {}, timers: [], after: [] };
     this.compileError = '';
     const source = this.project.source.trim();
     if (!source) {
@@ -240,12 +256,34 @@ export class ScriptRuntime {
           if (typeof fn !== 'function') return;
           runtime.text.timers.push({ seconds: Math.max(0.05, Number(seconds) || 1), next: runtime.time + Math.max(0.05, Number(seconds) || 1), fn });
         },
+        after: (seconds: number, fn: () => void) => {
+          if (typeof fn !== 'function') return () => {};
+          const delay = Math.max(0.01, Number(seconds) || 0);
+          const entry = { at: runtime.time + delay, fn };
+          runtime.text.after.push(entry);
+          return () => {
+            const index = runtime.text.after.indexOf(entry);
+            if (index >= 0) runtime.text.after.splice(index, 1);
+          };
+        },
         say: (message: unknown, kind: 'info' | 'good' | 'warn' | 'bad' = 'info') => host.toast(String(message ?? ''), kind),
         give: (item: unknown, count = 1) => host.scriptGiveItem(String(item ?? ''), Math.max(1, Number(count) || 1)),
         spawn: (entity: unknown, x = 0, y = 0, z = 0, options: { name?: string; behavior?: string } = {}) => {
           const p = host.getScriptPlayer();
           return host.scriptSpawnEntity(String(entity ?? ''), p.x + Number(x || 0), p.y + Number(y || 0), p.z + Number(z || 0), options);
         },
+        getBlock: (x: unknown, y: unknown, z: unknown) => host.scriptGetBlock(Number(x) || 0, Number(y) || 0, Number(z) || 0),
+        setBlock: (x: unknown, y: unknown, z: unknown, block: unknown) => host.scriptSetBlock(Number(x) || 0, Number(y) || 0, Number(z) || 0, String(block ?? 'stone')),
+        fill: (x1: unknown, y1: unknown, z1: unknown, x2: unknown, y2: unknown, z2: unknown, block: unknown, options: { hollow?: boolean } = {}) => host.scriptFill(
+          Number(x1) || 0, Number(y1) || 0, Number(z1) || 0,
+          Number(x2) || 0, Number(y2) || 0, Number(z2) || 0,
+          String(block ?? 'stone'), options?.hollow === true,
+        ),
+        height: (x: unknown, z: unknown) => host.scriptHeight(Number(x) || 0, Number(z) || 0),
+        biome: (x: unknown, z: unknown) => host.scriptBiome(Number(x) || 0, Number(z) || 0),
+        explode: (x: unknown, y: unknown, z: unknown, radius = 3) => host.scriptExplode(
+          Number(x) || 0, Number(y) || 0, Number(z) || 0, Number(radius) || 3,
+        ),
         camera: (mode: unknown) => { if (isCameraMode(mode)) host.scriptSetCamera(mode); },
         vehicle: (enabled = true, style: 'kart' | 'car' = 'kart') => host.scriptSetVehicle(Boolean(enabled), style === 'car' ? 'car' : 'kart'),
         time: (hour: unknown) => host.scriptSetTime(Number(hour) || 0),
@@ -276,7 +314,9 @@ export class ScriptRuntime {
       const factory = new Function(
         'api',
         `"use strict";
-         const { onStart, onTick, onEvent, every, say, give, spawn, camera, vehicle, time, weather, win, lose,
+         const { onStart, onTick, onEvent, every, after, say, give, spawn,
+           getBlock, setBlock, fill, height, biome, explode,
+           camera, vehicle, time, weather, win, lose,
            setVar, addVar, getVar, teleport, sound, effect, objective, rule, boost, log, score, hour,
            player, variables, math } = api;
          ${source}
@@ -419,6 +459,46 @@ export class ScriptRuntime {
           name: p.name ? String(p.name) : undefined,
           behavior: p.behavior ? String(p.behavior) : undefined,
         });
+        break;
+      }
+      case 'set_block': {
+        const player = this.host.getScriptPlayer();
+        const relative = p.relative !== false;
+        this.host.scriptSetBlock(
+          (relative ? player.x : 0) + Number(p.x ?? 0),
+          (relative ? player.y : 0) + Number(p.y ?? 0),
+          (relative ? player.z : 0) + Number(p.z ?? 0),
+          String(p.block ?? 'stone'),
+        );
+        break;
+      }
+      case 'fill_blocks': {
+        const player = this.host.getScriptPlayer();
+        const relative = p.relative !== false;
+        const ox = relative ? player.x : 0;
+        const oy = relative ? player.y : 0;
+        const oz = relative ? player.z : 0;
+        this.host.scriptFill(
+          ox + Number(p.x1 ?? 0),
+          oy + Number(p.y1 ?? 0),
+          oz + Number(p.z1 ?? 0),
+          ox + Number(p.x2 ?? 0),
+          oy + Number(p.y2 ?? 0),
+          oz + Number(p.z2 ?? 0),
+          String(p.block ?? 'stone'),
+          p.hollow === true,
+        );
+        break;
+      }
+      case 'explode': {
+        const player = this.host.getScriptPlayer();
+        const relative = p.relative !== false;
+        this.host.scriptExplode(
+          (relative ? player.x : 0) + Number(p.x ?? 0),
+          (relative ? player.y : 0) + Number(p.y ?? 0),
+          (relative ? player.z : 0) + Number(p.z ?? 0),
+          Number(p.radius ?? 3),
+        );
         break;
       }
       case 'camera':
