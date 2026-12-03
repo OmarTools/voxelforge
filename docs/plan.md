@@ -191,7 +191,7 @@ non-goals and acceptance criteria live in `docs/blockforge-roadmap.md`.
 - [x] **Slice D2 — VoxelScript world tools (P2)**: `after`, `getBlock`, `setBlock`,
       `fill`, `height`, `biome`, `explode`, matching visual actions and `place` event
       coordinates.
-- [ ] **Slice D3 — presentation and regions (P3 + P4)**: `title`, `bossbar`, `sidebar`,
+- [x] **Slice D3 — presentation and regions (P3 + P4)**: `title`, `bossbar`, `sidebar`,
       `timer` and `region` triggers, plus visual actions.
 - [ ] **Slice D4 — loot and drops (P5, queued)**: themed deterministic chest tables and
       weighted block drops.
@@ -206,6 +206,16 @@ confirmed gold fill / stone-brick placement (an earlier "failure" was just inval
 `diamond_block`/`emerald_block` keys — this registry has `diamond_ore` but no mineral
 blocks), a 72→21 solid-block crater, real placement carrying `place` coordinates, and
 `after(2)` firing exactly once while unpaused. Tests in `tests/scripting.test.ts`.
+
+D3 notes: `HUD` owns a separate script presentation layer — the wave banner for titles, a
+scripted boss bar that stacks under an entity boss bar, a right-side timer/sidebar column,
+and `ScriptRuntime` owns 10 Hz region triggers with `enter`/`leave`/`inside` callbacks.
+Presentation resets on every script load, regions are rebuilt on recompile and cleared on
+reload, and `timer(seconds)` drives a live m:ss countdown while `timer('text')` is static.
+Visual actions mirror the API (with hide toggles), and the Script Studio help/example cover
+the new surface. QA confirmed show/hide for all four overlays, countdown ticks, enter/leave/
+inside at 10 Hz across teleports, action save round-trip, and a saved-project reload that
+restored the source and re-registered its region. Tests in `tests/scripting.test.ts`.
 
 Notes: `BBModel.ts` now exposes `boxFaceUVRects()`, which reproduces Blockbench's box
 unwrap (including the inverted down rectangle) and swaps/flips rectangles for

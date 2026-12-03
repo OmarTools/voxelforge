@@ -11,6 +11,7 @@ export type ScriptConditionType =
 
 export type ScriptActionType =
   | 'say' | 'give' | 'spawn' | 'set_block' | 'fill_blocks' | 'explode'
+  | 'title' | 'bossbar' | 'sidebar' | 'timer'
   | 'camera' | 'time' | 'weather'
   | 'win' | 'lose' | 'set_var' | 'add_var' | 'teleport' | 'sound'
   | 'effect' | 'objective' | 'rule' | 'boost' | 'wait';
@@ -181,6 +182,24 @@ export const SCRIPT_ACTIONS: ScriptCatalogEntry[] = [
     numberParam('x', 'X', 4, -256, 256), numberParam('y', 'Y', 0, -64, 64), numberParam('z', 'Z', 4, -256, 256),
     { key: 'radius', label: 'Radius', type: 'number', defaultValue: 3, min: 0.5, max: 16, step: 0.5 },
     { key: 'relative', label: 'Relative to player', type: 'checkbox', defaultValue: true },
+  ] },
+  { value: 'title', label: 'Show title', description: 'Big centered title; subtitle can be blank.', params: [
+    textParam('text', 'Title', 'FORGE ARENA'), textParam('subtitle', 'Subtitle', 'Survive the waves'),
+    numberParam('seconds', 'Seconds', 3, 0.1, 30),
+    { key: 'hide', label: 'Hide title', type: 'checkbox', defaultValue: false },
+  ] },
+  { value: 'bossbar', label: 'Show boss bar', description: 'Scripted bar, separate from entity boss bars.', params: [
+    textParam('label', 'Label', 'Boss'), numberParam('value', 'Value', 100, 0, 99999), numberParam('max', 'Max', 100, 1, 99999),
+    { key: 'hide', label: 'Hide bar', type: 'checkbox', defaultValue: false },
+  ] },
+  { value: 'sidebar', label: 'Show sidebar', description: 'Small persistent panel. Separate lines with | or newlines.', params: [
+    textParam('title', 'Title', 'Arena'),
+    textParam('lines', 'Lines (a | b | c)', 'Wave: 1 | Score: 0'),
+    { key: 'hide', label: 'Hide sidebar', type: 'checkbox', defaultValue: false },
+  ] },
+  { value: 'timer', label: 'Show timer', description: 'A countdown when given seconds, otherwise the text as-is.', params: [
+    textParam('text', 'Seconds or text', '1:00'),
+    { key: 'hide', label: 'Hide timer', type: 'checkbox', defaultValue: false },
   ] },
   { value: 'camera', label: 'Switch camera', description: '', params: [
     { key: 'mode', label: 'Mode', type: 'select', defaultValue: 'third', options: modeOptions },

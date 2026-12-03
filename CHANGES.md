@@ -1,6 +1,19 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **VoxelScript presentation and regions** (`engine/scripting/ScriptRuntime.ts`,
+  `engine/scripting/ScriptWorldTools.ts`, `engine/scripting/ScriptTypes.ts`,
+  `engine/game/HUD.ts`, `engine/game/Game.ts`, `engine/game/ScriptUI.ts`,
+  `style.css`, `tests/scripting.test.ts`): scripts can show a large `title` with subtitle
+  and duration, a separate scripted `bossbar` (which stacks below an entity boss bar), a
+  persistent `sidebar`, and a right-side `timer`; `timer(seconds)` ticks a live m:ss
+  countdown and `timer('text')` is static, and passing `null` hides each overlay.
+  `region(name, box, callbacks)` registers per-load enter/leave/inside triggers checked ten
+  times per second, with 64-region and 10-line caps. Presentation clears on every script
+  load and regions are rebuilt on recompile, so applying a project or reloading a save
+  cannot leave stale HUD elements or triggers behind. Visual rules gain **Show title**,
+  **Show boss bar**, **Show sidebar** and **Show timer** actions with hide toggles, and the
+  Script Studio help and **Arena HUD** example cover the API.
 - **VoxelScript world tools** (`engine/scripting/ScriptWorldTools.ts`,
   `engine/scripting/ScriptRuntime.ts`, `engine/scripting/ScriptTypes.ts`,
   `engine/game/Game.ts`, `engine/game/ScriptUI.ts`, `tests/scripting.test.ts`): scripts can

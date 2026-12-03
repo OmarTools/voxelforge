@@ -129,7 +129,7 @@ save restores the script source and re-registers regions.
 
 1. [x] Slice D1 — Blockbench import compatibility
 2. [x] Slice D2 — VoxelScript world tools
-3. [ ] Slice D3 — presentation and regions
+3. [x] Slice D3 — presentation and regions
 4. [ ] Slice D4 — loot and drops (queued)
 
 Verification for each slice: `npx tsc --noEmit`, `npm test`, `npm run build`, plus a manual

@@ -87,3 +87,42 @@ export function resolveScriptBlockKey(value: unknown): string | null {
   const key = String(value ?? '').trim().toLowerCase();
   return key && BLOCK_BY_KEY.has(key) ? key : null;
 }
+
+export interface ScriptRegionBox {
+  x1: number;
+  y1: number;
+  z1: number;
+  x2: number;
+  y2: number;
+  z2: number;
+}
+
+/** Normalize a region's two corners, or null when the box is unusable. */
+export function normalizeScriptRegionBox(box: unknown, worldHeight: number): ScriptRegionBox | null {
+  if (!box || typeof box !== 'object') return null;
+  const data = box as Record<string, unknown>;
+  const values = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map((key) => Number(data[key]));
+  if (values.some((value) => !Number.isFinite(value))) return null;
+  return normalizeFillBox(values[0], values[1], values[2], values[3], values[4], values[5], worldHeight);
+}
+
+/** Split a visual-rule sidebar field into clean lines (pipe or newline separated). */
+export function parseScriptLines(value: unknown, limit = 10): string[] {
+  const source = Array.isArray(value) ? value : [value];
+  const lines: string[] = [];
+  for (const entry of source) {
+    if (entry === null || entry === undefined) continue;
+    for (const raw of String(entry).split(/\r?\n|\|/)) {
+      const line = raw.trim().slice(0, 80);
+      if (line) lines.push(line);
+      if (lines.length >= limit) return lines;
+    }
+  }
+  return lines;
+}
+
+/** Format a countdown as m:ss, rounding up so the first second is visible. */
+export function formatScriptClock(seconds: number): string {
+  const total = Math.max(0, Math.ceil(Number(seconds) || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}

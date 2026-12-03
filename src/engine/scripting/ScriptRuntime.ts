@@ -1,5 +1,12 @@
 import type { CameraMode } from '../game/CameraModes';
 import { isCameraMode } from '../game/CameraModes';
+import { WORLD_HEIGHT } from '../world/Chunk';
+import {
+  formatScriptClock,
+  normalizeScriptRegionBox,
+  parseScriptLines,
+  type ScriptRegionBox,
+} from './ScriptWorldTools';
 import {
   normalizeScriptProject,
   type ScriptAction,
@@ -36,6 +43,11 @@ export interface ScriptHost {
   scriptSetBlock(x: number, y: number, z: number, block: string): boolean;
   scriptFill(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, block: string, hollow: boolean): number;
   scriptExplode(x: number, y: number, z: number, radius: number): boolean;
+  scriptTitle(text: string | null, subtitle: string, seconds: number): void;
+  scriptBossBar(label: string | null, value: number, max: number): void;
+  scriptSidebar(title: string | null, lines: string[]): void;
+  scriptTimer(text: string | null): void;
+  scriptClearOverlay(): void;
   scriptSetCamera(mode: CameraMode): void;
   scriptSetVehicle(enabled: boolean, style?: 'kart' | 'car'): void;
   scriptSetTime(hour: number): void;
@@ -70,6 +82,20 @@ interface PendingAction {
   payload: ScriptEventPayload;
 }
 
+export interface ScriptRegionCallbacks {
+  enter?: (player: ScriptPlayerSnapshot) => void;
+  leave?: (player: ScriptPlayerSnapshot) => void;
+  inside?: (player: ScriptPlayerSnapshot) => void;
+}
+
+interface ScriptRegion extends ScriptRegionBox {
+  name: string;
+  wasInside: boolean;
+  enter?: (player: ScriptPlayerSnapshot) => void;
+  leave?: (player: ScriptPlayerSnapshot) => void;
+  inside?: (player: ScriptPlayerSnapshot) => void;
+}
+
 const SUPPORTED_EVENTS = new Set(['start', 'tick', 'timer', 'kill', 'collect', 'place', 'interact', 'damage', 'respawn', 'key']);
 
 export class ScriptRuntime {
@@ -83,6 +109,10 @@ export class ScriptRuntime {
   private pending: PendingAction[] = [];
   private text: TextHandlers = { start: [], tick: [], events: {}, timers: [], after: [] };
   private variables: Record<string, number> = {};
+  private regions: ScriptRegion[] = [];
+  private regionClock = 0;
+  private countdown: number | null = null;
+  private lastTimerText = '';
   private errorCount = 0;
   private compileError = '';
 
@@ -91,6 +121,7 @@ export class ScriptRuntime {
   }
 
   load(project: unknown): void {
+    this.host.scriptClearOverlay();
     this.project = normalizeScriptProject(project);
     this.enabled = this.project.enabled;
     this.variables = { ...this.project.variables };
@@ -179,6 +210,87 @@ export class ScriptRuntime {
       this.safe(timer.fn);
     }
     this.runOneShotTimers();
+    this.updateCountdown(step);
+    this.updateRegions(step);
+  }
+
+  private updateCountdown(dt: number): void {
+    if (this.countdown === null) return;
+    this.countdown = Math.max(0, this.countdown - dt);
+    const text = formatScriptClock(this.countdown);
+    if (text === this.lastTimerText) return;
+    this.lastTimerText = text;
+    this.host.scriptTimer(text);
+  }
+
+  private updateRegions(dt: number): void {
+    if (!this.regions.length) return;
+    this.regionClock += dt;
+    if (this.regionClock < 0.1) return;
+    this.regionClock = 0;
+    const player = this.host.getScriptPlayer();
+    for (const region of [...this.regions]) {
+      const inside = player.x >= region.x1 && player.x <= region.x2 + 1
+        && player.y >= region.y1 - 0.5 && player.y <= region.y2 + 1
+        && player.z >= region.z1 && player.z <= region.z2 + 1;
+      if (inside === region.wasInside) {
+        if (inside) this.safe(() => region.inside?.(player));
+        continue;
+      }
+      region.wasInside = inside;
+      if (inside) {
+        this.safe(() => region.enter?.(player));
+        this.safe(() => region.inside?.(player));
+      } else {
+        this.safe(() => region.leave?.(player));
+      }
+    }
+  }
+
+  /** Register a per-load rectangular trigger region. */
+  addRegion(name: unknown, box: unknown, callbacks: unknown): () => void {
+    if (this.regions.length >= 64) {
+      console.warn('[VoxelScript] region limit reached');
+      return () => {};
+    }
+    const normalized = normalizeScriptRegionBox(box, WORLD_HEIGHT);
+    if (!normalized) {
+      console.warn('[VoxelScript] region needs a box with x1/y1/z1/x2/y2/z2');
+      return () => {};
+    }
+    const callbackData = (callbacks && typeof callbacks === 'object' ? callbacks : {}) as ScriptRegionCallbacks;
+    const region: ScriptRegion = {
+      name: String(name ?? 'region').slice(0, 48) || 'region',
+      ...normalized,
+      wasInside: false,
+      enter: typeof callbackData.enter === 'function' ? callbackData.enter : undefined,
+      leave: typeof callbackData.leave === 'function' ? callbackData.leave : undefined,
+      inside: typeof callbackData.inside === 'function' ? callbackData.inside : undefined,
+    };
+    this.regions.push(region);
+    return () => {
+      const index = this.regions.indexOf(region);
+      if (index >= 0) this.regions.splice(index, 1);
+    };
+  }
+
+  private startScriptTimer(value: unknown): void {
+    if (value === null || value === undefined || String(value).trim() === '') {
+      this.countdown = null;
+      this.lastTimerText = '';
+      this.host.scriptTimer(null);
+      return;
+    }
+    const numeric = typeof value === 'number' || /^\d+(\.\d+)?$/.test(String(value).trim());
+    if (numeric) {
+      this.countdown = Math.max(0, Number(value) || 0);
+      this.lastTimerText = formatScriptClock(this.countdown);
+      this.host.scriptTimer(this.lastTimerText);
+      return;
+    }
+    this.countdown = null;
+    this.lastTimerText = String(value).trim().slice(0, 24);
+    this.host.scriptTimer(this.lastTimerText);
   }
 
   private runOneShotTimers(): void {
@@ -218,6 +330,10 @@ export class ScriptRuntime {
 
   private compileText(): void {
     this.text = { start: [], tick: [], events: {}, timers: [], after: [] };
+    this.regions = [];
+    this.regionClock = 0;
+    this.countdown = null;
+    this.lastTimerText = '';
     this.compileError = '';
     const source = this.project.source.trim();
     if (!source) {
@@ -284,6 +400,20 @@ export class ScriptRuntime {
         explode: (x: unknown, y: unknown, z: unknown, radius = 3) => host.scriptExplode(
           Number(x) || 0, Number(y) || 0, Number(z) || 0, Number(radius) || 3,
         ),
+        title: (text: unknown, subtitle: unknown = '', seconds: unknown = 3) => {
+          const label = text === null || text === undefined ? '' : String(text).trim();
+          host.scriptTitle(label ? label.slice(0, 80) : null, String(subtitle ?? '').slice(0, 120), Number(seconds) || 3);
+        },
+        bossbar: (label: unknown, value: unknown = 100, max: unknown = 100) => {
+          const text = label === null || label === undefined ? '' : String(label).trim();
+          host.scriptBossBar(text ? text.slice(0, 64) : null, Number(value) || 0, Number(max) || 100);
+        },
+        sidebar: (title: unknown, lines: unknown) => {
+          const text = title === null || title === undefined ? '' : String(title).trim();
+          host.scriptSidebar(text ? text.slice(0, 48) : null, parseScriptLines(lines));
+        },
+        timer: (value: unknown) => runtime.startScriptTimer(value),
+        region: (name: unknown, box: unknown, callbacks: unknown) => runtime.addRegion(name, box, callbacks),
         camera: (mode: unknown) => { if (isCameraMode(mode)) host.scriptSetCamera(mode); },
         vehicle: (enabled = true, style: 'kart' | 'car' = 'kart') => host.scriptSetVehicle(Boolean(enabled), style === 'car' ? 'car' : 'kart'),
         time: (hour: unknown) => host.scriptSetTime(Number(hour) || 0),
@@ -316,6 +446,7 @@ export class ScriptRuntime {
         `"use strict";
          const { onStart, onTick, onEvent, every, after, say, give, spawn,
            getBlock, setBlock, fill, height, biome, explode,
+           title, bossbar, sidebar, timer, region,
            camera, vehicle, time, weather, win, lose,
            setVar, addVar, getVar, teleport, sound, effect, objective, rule, boost, log, score, hour,
            player, variables, math } = api;
@@ -501,6 +632,24 @@ export class ScriptRuntime {
         );
         break;
       }
+      case 'title': {
+        const text = p.hide === true ? '' : String(p.text ?? '').trim();
+        this.host.scriptTitle(text || null, String(p.subtitle ?? ''), Number(p.seconds ?? 3));
+        break;
+      }
+      case 'bossbar': {
+        const label = p.hide === true ? '' : String(p.label ?? '').trim();
+        this.host.scriptBossBar(label || null, Number(p.value ?? 100), Number(p.max ?? 100));
+        break;
+      }
+      case 'sidebar': {
+        const title = p.hide === true ? '' : String(p.title ?? '').trim();
+        this.host.scriptSidebar(title || null, p.hide === true ? [] : parseScriptLines(p.lines));
+        break;
+      }
+      case 'timer':
+        this.startScriptTimer(p.hide === true ? null : String(p.text ?? ''));
+        break;
       case 'camera':
         if (isCameraMode(p.mode)) this.host.scriptSetCamera(p.mode);
         break;

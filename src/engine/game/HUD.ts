@@ -53,6 +53,14 @@ export class HUD {
   private bossBar: HTMLDivElement;
   private bossFill: HTMLDivElement;
   private bossName: HTMLDivElement;
+  private scriptBoss: HTMLDivElement;
+  private scriptBossFill: HTMLDivElement;
+  private scriptBossLabel: HTMLDivElement;
+  private scriptBossValue: HTMLDivElement;
+  private scriptSidebar: HTMLDivElement;
+  private scriptSidebarTitle: HTMLElement;
+  private scriptSidebarLines: HTMLDivElement;
+  private scriptTimer: HTMLDivElement;
   private racePanel: HTMLDivElement;
   private racePosition: HTMLSpanElement;
   private raceLap: HTMLSpanElement;
@@ -142,6 +150,17 @@ export class HUD {
           <div class="boss-fill" style="height:100%;width:100%;background:linear-gradient(90deg,#c2463d,#ff7c5c);transition:width .25s"></div>
         </div>
       </div>
+      <div class="script-boss-wrap hidden">
+        <div class="script-boss-head"><span class="script-boss-label"></span><span class="script-boss-value"></span></div>
+        <div class="script-boss-track"><i class="script-boss-fill"></i></div>
+      </div>
+      <div class="script-hud-stack">
+        <div class="script-timer hidden"></div>
+        <div class="script-sidebar hidden">
+          <b></b>
+          <div class="script-sidebar-lines"></div>
+        </div>
+      </div>
       <div class="race-panel hidden">
         <div class="race-top">
           <span class="race-position">P1</span>
@@ -223,6 +242,14 @@ export class HUD {
     this.bossBar = this.el.querySelector('.boss-wrap') as HTMLDivElement;
     this.bossFill = this.el.querySelector('.boss-fill') as HTMLDivElement;
     this.bossName = this.el.querySelector('.boss-name') as HTMLDivElement;
+    this.scriptBoss = this.el.querySelector('.script-boss-wrap') as HTMLDivElement;
+    this.scriptBossFill = this.el.querySelector('.script-boss-fill') as HTMLDivElement;
+    this.scriptBossLabel = this.el.querySelector('.script-boss-label') as HTMLDivElement;
+    this.scriptBossValue = this.el.querySelector('.script-boss-value') as HTMLDivElement;
+    this.scriptSidebar = this.el.querySelector('.script-sidebar') as HTMLDivElement;
+    this.scriptSidebarTitle = this.el.querySelector('.script-sidebar > b') as HTMLElement;
+    this.scriptSidebarLines = this.el.querySelector('.script-sidebar-lines') as HTMLDivElement;
+    this.scriptTimer = this.el.querySelector('.script-timer') as HTMLDivElement;
     this.racePanel = this.el.querySelector('.race-panel') as HTMLDivElement;
     this.racePosition = this.el.querySelector('.race-position') as HTMLSpanElement;
     this.raceLap = this.el.querySelector('.race-lap') as HTMLSpanElement;
@@ -320,6 +347,61 @@ export class HUD {
     this.waveBanner.style.animation = '';
     if (this.waveTimer) window.clearTimeout(this.waveTimer);
     this.waveTimer = window.setTimeout(() => this.waveBanner.classList.add('hidden'), duration * 1000);
+  }
+
+  /** Scripted title; reuses the wave banner so it matches template banners. */
+  showTitle(text: string, subtitle = '', duration = 3): void {
+    this.showWaveBanner('', text, subtitle, duration);
+  }
+
+  hideTitle(): void {
+    if (this.waveTimer) window.clearTimeout(this.waveTimer);
+    this.waveTimer = undefined;
+    this.waveBanner.classList.add('hidden');
+  }
+
+  /** Scripted boss bar, independent of the entity boss bar. Pass null to hide. */
+  setScriptBossBar(label: string | null, value = 100, max = 100): void {
+    if (!label) {
+      this.scriptBoss.classList.add('hidden');
+      return;
+    }
+    this.scriptBoss.classList.remove('hidden');
+    this.scriptBossLabel.textContent = label.slice(0, 64);
+    const ceiling = Math.max(1, Number(max) || 100);
+    const current = Math.max(0, Number(value) || 0);
+    const pct = Math.max(0, Math.min(1, current / ceiling));
+    this.scriptBossFill.style.width = `${pct * 100}%`;
+    this.scriptBossValue.textContent = `${Math.round(current)} / ${Math.round(ceiling)}`;
+  }
+
+  /** Scripted sidebar panel. Pass null title and no lines to hide it. */
+  setScriptSidebar(title: string | null, lines: string[]): void {
+    const clean = (lines ?? []).map((line) => String(line).slice(0, 80)).filter(Boolean).slice(0, 10);
+    if (!title && clean.length === 0) {
+      this.scriptSidebar.classList.add('hidden');
+      return;
+    }
+    this.scriptSidebar.classList.remove('hidden');
+    this.scriptSidebarTitle.textContent = title ?? '';
+    this.scriptSidebarTitle.classList.toggle('hidden', !title);
+    this.scriptSidebarLines.innerHTML = '';
+    for (const line of clean) {
+      const row = document.createElement('div');
+      row.className = 'script-sidebar-line';
+      row.textContent = line;
+      this.scriptSidebarLines.appendChild(row);
+    }
+  }
+
+  /** Scripted timer text. Pass null to hide. */
+  setScriptTimer(text: string | null): void {
+    if (text === null) {
+      this.scriptTimer.classList.add('hidden');
+      return;
+    }
+    this.scriptTimer.textContent = text;
+    this.scriptTimer.classList.remove('hidden');
   }
 
   /** Persistent "Riding: …" strip; pass null to hide it. */
@@ -435,6 +517,7 @@ export class HUD {
 
     // Boss bar.
     const boss = game.entities.boss;
+    const bossVisible = Boolean(boss && boss.alive);
     if (boss && boss.alive) {
       this.bossBar.style.display = 'block';
       this.bossName.textContent = boss.displayName;
@@ -444,6 +527,7 @@ export class HUD {
     } else {
       this.bossBar.style.display = 'none';
     }
+    this.el.classList.toggle('entity-boss', bossVisible);
 
     // Race director panel.
     const race = game.race?.hud() ?? null;

@@ -713,6 +713,33 @@ export class Game {
     return changed;
   }
 
+  scriptTitle(text: string | null, subtitle: string, seconds: number): void {
+    if (text === null) {
+      this.hud.hideTitle();
+      return;
+    }
+    this.hud.showTitle(text, subtitle, Math.max(0.1, Math.min(30, seconds || 3)));
+  }
+
+  scriptBossBar(label: string | null, value: number, max: number): void {
+    this.hud.setScriptBossBar(label, value, max);
+  }
+
+  scriptSidebar(title: string | null, lines: string[]): void {
+    this.hud.setScriptSidebar(title, lines);
+  }
+
+  scriptTimer(text: string | null): void {
+    this.hud.setScriptTimer(text);
+  }
+
+  scriptClearOverlay(): void {
+    this.hud.hideTitle();
+    this.hud.setScriptBossBar(null);
+    this.hud.setScriptSidebar(null, []);
+    this.hud.setScriptTimer(null);
+  }
+
   scriptExplode(x: number, y: number, z: number, radius: number): boolean {
     if (!this.world || !this.entities) return false;
     const power = Math.max(0.5, Math.min(16, Number(radius) || 3));
@@ -762,6 +789,11 @@ export class Game {
       scriptSetBlock: (x, y, z, block) => this.scriptSetBlock(x, y, z, block),
       scriptFill: (x1, y1, z1, x2, y2, z2, block, hollow) => this.scriptFill(x1, y1, z1, x2, y2, z2, block, hollow),
       scriptExplode: (x, y, z, radius) => this.scriptExplode(x, y, z, radius),
+      scriptTitle: (text, subtitle, seconds) => this.scriptTitle(text, subtitle, seconds),
+      scriptBossBar: (label, value, max) => this.scriptBossBar(label, value, max),
+      scriptSidebar: (title, lines) => this.scriptSidebar(title, lines),
+      scriptTimer: (text) => this.scriptTimer(text),
+      scriptClearOverlay: () => this.scriptClearOverlay(),
       scriptSetCamera: (mode) => this.scriptSetCamera(mode),
       scriptSetVehicle: (enabled, style) => this.scriptSetVehicle(enabled, style),
       scriptSetTime: (hour) => this.scriptSetTime(hour),

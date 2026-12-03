@@ -112,6 +112,32 @@ onEvent('key', (event) => {
 });
 `,
   },
+  {
+    label: 'Arena HUD',
+    code: `onStart(() => {
+  const x = Math.floor(player.x);
+  const z = Math.floor(player.z);
+  const y = height(x, z);
+  title('FORGE ARENA', 'Hold the center', 4);
+  bossbar('Stability', 100, 100);
+  sidebar('Arena', ['Wave: 1', 'Score: 0']);
+  timer(60);
+  region('arena', { x1: x - 8, y1: y - 2, z1: z - 8, x2: x + 8, y2: y + 8, z2: z + 8 }, {
+    enter: () => say('Entered the arena.', 'good'),
+    leave: () => say('Left the arena.', 'warn'),
+    inside: () => addVar('arenaTicks', 1),
+  });
+});
+
+onEvent('key', (event) => {
+  if (event.key !== 'KeyH') return;
+  title(null);
+  bossbar(null);
+  sidebar(null);
+  timer(null);
+});
+`,
+  },
 ];
 
 export class ScriptUI {
@@ -574,6 +600,9 @@ export class ScriptUI {
         <span><b>getBlock(x, y, z)</b></span><span><b>setBlock(x, y, z, key)</b></span>
         <span><b>fill(x1, y1, z1, x2, y2, z2, key, opts)</b></span><span><b>height(x, z)</b></span>
         <span><b>biome(x, z)</b></span><span><b>explode(x, y, z, r)</b></span><span><b>win()</b></span>
+        <span><b>title(text, sub, sec)</b></span><span><b>bossbar(label, value, max)</b></span>
+        <span><b>sidebar(title, lines)</b></span><span><b>timer(seconds | text)</b></span>
+        <span><b>region(name, box, callbacks)</b></span>
         <span><b>setVar(name, n)</b></span><span><b>getVar(name)</b></span><span><b>player.x</b></span>
       </div>
       <div class="script-code-status ${this.game.scripts?.getCompileError() ? 'bad' : ''}">${escapeHtml(this.game.scripts?.getCompileError() || 'No compile errors.')}</div>
