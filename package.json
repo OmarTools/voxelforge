@@ -4,6 +4,7 @@
   "version": "1.1.0",
   "description": "VoxelForge - a browser voxel game engine with full game templates, visual scripting, publishing and an AI bridge",
   "author": "OmarTools",
+  "license": "MIT",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

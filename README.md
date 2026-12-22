@@ -8,12 +8,54 @@
   <a href="https://github.com/OmarTools/voxelforge/releases"><img src="https://img.shields.io/github/downloads/OmarTools/voxelforge/total?style=for-the-badge&amp;label=downloads&amp;color=57b94a" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64%20%C2%B7%20Web%20%C2%B7%20Mobile-2f81f7?style=for-the-badge" alt="Platforms: Windows x64, Web, Mobile">
   <img src="https://img.shields.io/badge/runtime-Electron%2045%20%2B%20Three.js-47848f?style=for-the-badge" alt="Runtime: Electron 45 + Three.js">
-  <img src="https://img.shields.io/badge/license-not%20chosen-6b7280?style=for-the-badge" alt="License: not chosen">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3fb950?style=for-the-badge" alt="License: MIT"></a>
 </p>
 
 **VoxelForge** is a complete voxel game engine, level studio, visual scripting system and one-click publisher that runs entirely in the browser. Play **28 finished game templates**, reshape them in a full in-game studio, script new rules with VoxelScript or Scratch-style blocks, import and paint Blockbench models, and export standalone games for the **web, desktop, Android and iOS** — with no build server.
 
 It ships two ways: a **Windows portable `.exe`** with everything enabled (including the local AI/MCP bridge) and a **single double-clickable `.html`** file that needs no install, no server and no network.
+
+---
+
+## Screenshots
+
+Real captures from the shipped single-file build at 1600×900 — no mockups.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/menu.webp" alt="VoxelForge main menu with the 28-template picker" width="100%"><br><sub><b>Main menu</b> — search and filter all 28 playable templates by genre.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/studio.webp" alt="The VoxelForge in-game studio" width="100%"><br><sub><b>Studio</b> — paint blocks, stamp prefabs, place entities and tweak world rules live.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/model-workbench.webp" alt="Model workbench with the Rowan the Wanderer rig" width="100%"><br><sub><b>Model workbench</b> — Blockbench-style outliner, cube inspector, animation clips and pixel painter.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/script-studio.webp" alt="Script Studio showing VoxelScript code and API chips" width="100%"><br><sub><b>Script Studio</b> — VoxelScript with clickable API help, built-in examples and visual rules.</sub></td>
+  </tr>
+</table>
+
+### Games
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/creative-sandbox.webp" alt="Creative Sandbox gameplay" width="100%"><br><sub><b>Creative Sandbox</b> — build without limits in a bright exhibition valley.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/emberfall-quest.webp" alt="Emberfall Quest gameplay" width="100%"><br><sub><b>Emberfall Quest</b> — quest hub, NPCs, objectives and a dungeon boss.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/stormfall.webp" alt="Stormfall: Last Light gameplay" width="100%"><br><sub><b>Stormfall: Last Light</b> — 8-contestant battle royale with a closing storm ring.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/sunset-circuit.webp" alt="Sunset Circuit kart racing" width="100%"><br><sub><b>Sunset Circuit</b> — kart racing against the clock at golden hour.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/deadlight.webp" alt="Deadlight gameplay" width="100%"><br><sub><b>Deadlight</b> — 8-round chapel zombie siege with barricades, wall buys and perks.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/willow-creek.webp" alt="Willow Creek farming gameplay" width="100%"><br><sub><b>Willow Creek</b> — day-cycle farming, animals, shipping bin and daily requests.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/arena-of-echoes.webp" alt="Arena of Echoes wave combat" width="100%"><br><sub><b>Arena of Echoes</b> — wave combat in a colosseum.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/lucky-block-gauntlet.webp" alt="Lucky Block Gauntlet gameplay" width="100%"><br><sub><b>Lucky Block Gauntlet</b> — open lucky blocks and survive the rolls.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/first-dawn.webp" alt="First Dawn survival gameplay" width="100%"><br><sub><b>First Dawn</b> — classic gather → craft → survive the first night.</sub></td>
+    <td width="50%"><img src="docs/assets/screenshots/sky-temple-trials.webp" alt="Sky Temple Trials platforming" width="100%"><br><sub><b>Sky Temple Trials</b> — floating temple platforming through the clouds.</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -45,8 +87,68 @@ Grab the latest build from [**GitHub Releases → v1.1.0**](https://github.com/O
 ### Which artifact should I use?
 
 - **Just want to play, build and publish?** Either works. The HTML file is the smallest and most portable option.
-- **Want AI agents to drive the game over MCP, native save dialogs, or a dedicated desktop window?** Use the portable EXE.
 - **Want to modify the engine or run the multiplayer server?** Run from source (below).
+
+---
+
+## Quick start — connect an AI copilot over MCP
+
+VoxelForge exposes a local **Model Context Protocol (MCP)** bridge, so an AI agent can inspect the game and control it live: launch templates, move the player, build and blow up blocks, spawn mobs, change time and weather, rewrite scripts and publish builds. You need the **portable EXE** (or `npm run dev`) and Node.js 20+ for the bridge server — the server uses only Node built-ins, so there is nothing to `npm install`.
+
+1. **Get the server file.** Clone the repo, or download just [`mcp/voxelforge-mcp.mjs`](mcp/voxelforge-mcp.mjs) to any folder:
+
+   ```bash
+   git clone https://github.com/OmarTools/voxelforge.git
+   cd voxelforge
+   ```
+
+2. **Start the bridge server** in a terminal and leave it running:
+
+   ```bash
+   node mcp/voxelforge-mcp.mjs
+   # [voxelforge-mcp] HTTP bridge listening on http://127.0.0.1:8765
+   # [voxelforge-mcp] Waiting for the browser bridge. Start it in VoxelForge → Publish → AI control.
+   ```
+
+3. **Start the bridge inside the game.** Open VoxelForge (the portable EXE or `npm run dev`), launch any template, press `Esc` → **Publish** → **AI control** → **Start bridge**. The badge turns **ONLINE** and the message reads *Bridge online at http://127.0.0.1:8765*; hit **Run state command** to confirm the round-trip. The bridge settings are remembered, so it reconnects the next time you open the game.
+
+   ![VoxelForge Publish → AI control panel](docs/assets/screenshots/ai-control.webp)
+
+4. **Point your AI client at the server.** Click **Copy config** in the panel for a ready-made snippet, replace the placeholder path with the absolute path to your `mcp\voxelforge-mcp.mjs`, and add it to your client:
+
+   **Claude Desktop** (`%APPDATA%\Claude\claude_desktop_config.json`):
+
+   ```json
+   {
+     "mcpServers": {
+       "voxelforge": {
+         "command": "node",
+         "args": ["C:\\Users\\you\\Documents\\voxelforge\\mcp\\voxelforge-mcp.mjs"],
+         "env": { "VOXELFORGE_MCP_PORT": "8765" }
+       }
+     }
+   }
+   ```
+
+   **OpenCode** (`opencode.json`, project or global):
+
+   ```json
+   {
+     "mcp": {
+       "voxelforge": {
+         "type": "local",
+         "command": ["node", "C:\\Users\\you\\Documents\\voxelforge\\mcp\\voxelforge-mcp.mjs"],
+         "enabled": true
+       }
+     }
+   }
+   ```
+
+   Restart the client and confirm the `voxelforge_*` tools appear. Cursor, Codex and any other stdio MCP client use the same `command` + `args` pair — details are in [mcp/README.md](mcp/README.md), and the ready-made agent playbook is [`skills/voxelforge-ai/SKILL.md`](skills/voxelforge-ai/SKILL.md).
+
+5. **Ask the agent to play or build.** For example: *"Launch Nightfall Survivors, set the time to midnight, spawn six zombies around the player, give me a diamond sword and start the wave."* Or: *"Open the studio, stamp a watchtower prefab beside the player and build a stone-brick wall around the village."* The 22 tools cover state, template launching, cameras, vehicles, teleport/look, items, spawning, time and weather, scripts, rules, objectives, block edits, prefab stamping, entity lists, project export, publishing and panel control, plus a generic command escape hatch.
+
+> **Which app can I control?** Use the portable EXE or `npm run dev` (`http://localhost`). The single-file HTML runs on `file://`, whose opaque origin the MCP server rejects by design — see [AI control over MCP](#ai-control-over-mcp) below for the tool reference and security model.
 
 ---
 
@@ -146,6 +248,8 @@ Open **Scripts** from the studio top bar or the pause menu. Two layers share one
 ### Publishing — four targets, one click
 
 Open **Publish** from the pause menu, the studio or the MCP API. Exports start from a fresh-start snapshot: authored edits, studio objects, rule tweaks, scripts, camera and vehicle setup are kept, while player state, waves and transient stats reset so every copy starts cleanly at spawn with starting gear.
+
+![VoxelForge Publish panel with Web, Desktop, Android and iOS targets](docs/assets/screenshots/publish.webp)
 
 | Target | Output | Notes |
 | --- | --- | --- |
@@ -286,21 +390,10 @@ AI client ──stdio JSON-RPC──▶ mcp/voxelforge-mcp.mjs ──HTTP queue�
                                       └─────────────── result POST ────────────┘
 ```
 
-1. Start the bridge server: `node mcp/voxelforge-mcp.mjs` (listens on `http://127.0.0.1:8765`, health at `/health`). Add `--http-only` (or `VOXELFORGE_MCP_HTTP_ONLY=1`) to run without stdio JSON-RPC. See [mcp/README.md](mcp/README.md) for the HTTP API, client examples and troubleshooting.
-2. Open VoxelForge (the **portable EXE** or `npm run dev`), launch a template, press `Esc` → **Publish** → **AI control**, confirm the URL/token and click **Start bridge**.
-3. Register the MCP server with your client, for example:
+The five-step quick start above covers server, bridge and client setup. Behind the scenes:
 
-```json
-{
-  "mcpServers": {
-    "voxelforge": {
-      "command": "node",
-      "args": ["C:\\Users\\you\\Documents\\voxelforge\\mcp\\voxelforge-mcp.mjs"],
-      "env": { "VOXELFORGE_MCP_PORT": "8765" }
-    }
-  }
-}
-```
+- `node mcp/voxelforge-mcp.mjs` listens on `http://127.0.0.1:8765` (health at `/health`). Add `--http-only` (or `VOXELFORGE_MCP_HTTP_ONLY=1`) to run without stdio JSON-RPC when another process owns stdio or you only need the raw HTTP API.
+- The **AI control** tab in Publish polls `/poll`, executes every command through `CommandAPI` and posts the result back to `/result`. The queue is in-memory only and nothing leaves your machine. Client examples (Claude Desktop, OpenCode, Cursor), every HTTP endpoint and troubleshooting live in [mcp/README.md](mcp/README.md); the agent playbook is [`skills/voxelforge-ai/SKILL.md`](skills/voxelforge-ai/SKILL.md).
 
 **22 MCP tools** cover state, content listing, launching templates, cameras, vehicles, teleport/look, items, entity spawning, time/weather, scripts, rules, objectives, block edits, prefab stamping, entity lists, project export, publishing, panel control and a generic command escape hatch. They map onto **28 command types** in `src/engine/ai/CommandAPI.ts`.
 
@@ -384,7 +477,9 @@ voxelforge/
 ├─ server/               multiplayer rooms + SQLite shared-world store
 ├─ mcp/                  MCP bridge server + README.md
 ├─ tests/                10 tsx checks + 3 node:test suites
-├─ docs/                 plan, templates, multiplayer, audit roadmaps, banner.svg
+├─ docs/                 plan, templates, multiplayer, audit roadmaps, banner.svg, screenshots/
+├─ skills/voxelforge-ai/ agent playbook (SKILL.md) for the MCP bridge
+├─ LICENSE               MIT license
 ├─ .github/workflows/    ci.yml + release.yml
 └─ release/              gitignored build output
 ```
@@ -461,8 +556,13 @@ To cut a release: bump `version` in `package.json` (currently `1.1.0`), commit, 
 - **MCP is desktop/dev only.** The single-file HTML opened from `file://` has an opaque origin and is rejected by design. Use the EXE or the dev server when you need AI control.
 - **Unsigned Windows EXE.** No code-signing certificate is configured; SmartScreen may warn on first launch.
 - **Browser storage limits apply to the single-file HTML.** Worlds live in the browser profile's IndexedDB/localStorage for that origin; clearing site data removes them. Export worlds from **My worlds** for backups.
-- **No license has been chosen yet.** The repository does not include a `LICENSE` file; treat the code as all rights reserved unless a license is added. Contact [@OmarTools](https://github.com/OmarTools) if you want to reuse it.
 - **Dependency advisories.** `npm audit --omit=dev` reports **0 vulnerabilities** in runtime dependencies. The full `npm install` (including Electron/electron-builder build tooling) reported 12 advisories at packaging time (6 moderate, 5 high, 1 critical); these are in the development/packaging toolchain and were not force-upgraded because the fixes are breaking.
+
+---
+
+## License
+
+VoxelForge is released under the [MIT License](LICENSE) © 2026 OmarTools. You are free to use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software, including commercially, provided the copyright and permission notice are included in all copies or substantial portions.
 
 ---
 

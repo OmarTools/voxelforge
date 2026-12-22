@@ -1,6 +1,17 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **README screenshots, MCP quick start and MIT license** (`README.md`, `LICENSE`,
+  `docs/assets/screenshots/`, `package.json`, `electron-builder.yml`): the README now opens
+  with a 14-image gallery of real 1600x900 captures from the shipped single-file build -
+  the main menu, studio, model workbench and Script Studio plus ten playable templates -
+  and shows the Publish panel and AI control panel in their sections. A new **Quick start:
+  connect an AI copilot over MCP** walks through starting `mcp/voxelforge-mcp.mjs`, turning
+  on the in-game bridge, pasting the client config for Claude Desktop or OpenCode, and
+  asking an agent to play or build. The project is now released under the MIT License:
+  `LICENSE` added (Copyright (c) 2026 OmarTools), `"license": "MIT"` in `package.json`, the
+  README badge and License section updated, and the existing v1.1.0 release notes corrected.
+  Code and release artifacts are unchanged by this documentation pass.
 - **Desktop EXE, single-file HTML and tagged releases** (`electron/main.cjs`,
   `electron-builder.yml`, `scripts/build-single.mjs`, `scripts/generate-icon.mjs`,
   `.github/workflows/release.yml`): `npm run build:exe` produces a portable Windows x64
