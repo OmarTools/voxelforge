@@ -165,9 +165,10 @@ and enter the same token in the AI control tab.
 - **`No response from VoxelForge after 30000 ms`** — the page is closed, the
   bridge is stopped, or the token does not match. Check `/health`; `browser`
   should read `online`.
-- **`Failed to fetch` / CORS** — make sure you opened VoxelForge from the Vite
-  dev server or the published build, not a `file://` URL, and that the port in
-  the AI panel matches `VOXELFORGE_MCP_PORT`.
+- **`Failed to fetch` / CORS** — make sure VoxelForge is open from the Vite dev server,
+  the Electron desktop app, or a localhost build, and that the port in the AI panel matches
+  `VOXELFORGE_MCP_PORT`. A standalone `file://` HTML file has an opaque origin and is
+  rejected by design; use the desktop EXE (or `npm run dev`) when you need AI control.
 - **Port already in use** — start with another port:
   `$env:VOXELFORGE_MCP_PORT="8766"; node mcp/voxelforge-mcp.mjs`, then use
   `http://127.0.0.1:8766` in the AI panel.
@@ -181,9 +182,10 @@ The bridge is a local HTTP service that can drive your editor, so it only talks 
 trusted callers:
 
 - **Browser origins** are limited to loopback pages (`localhost`, `127.0.0.1`, `[::1]`,
-  any port), which covers `npm run dev` and `npm run preview`. Requests from any other
-  website are rejected with `403` — including "simple" cross-site POSTs that never
-  trigger a CORS preflight.
+  any port) — which covers `npm run dev` and `npm run preview` — plus the packaged
+  Electron shell's private `app://voxelforge` origin. Requests from any other website are
+  rejected with `403`, including "simple" cross-site POSTs that never trigger a CORS
+  preflight. A `file://` page has an opaque origin and is never allowed.
 - **Host header** must be a loopback name (or the configured bind address), which
   blocks DNS-rebinding attacks.
 - **Non-browser clients** (MCP clients, `curl`) send no `Origin` and are unaffected.

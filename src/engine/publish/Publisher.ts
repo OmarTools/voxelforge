@@ -117,6 +117,19 @@ function appId(name: string): string {
 
 async function fetchRuntime(): Promise<RuntimeBundle> {
   const notes: string[] = [];
+
+  // Single-file builds inline the standalone player so publishing works even
+  // when the app itself was opened straight from disk (file://).
+  const embedded = typeof window !== 'undefined' ? window.__VOXELFORGE_RUNTIME_SOURCE__ : undefined;
+  if (typeof embedded === 'string' && embedded.length > 4096) {
+    return {
+      kind: 'standalone',
+      files: [{ path: RUNTIME_JS, data: TEXT_ENCODER.encode(embedded) }],
+      entry: RUNTIME_JS,
+      note: 'Bundled standalone runtime.',
+    };
+  }
+
   const candidates = [
     new URL(RUNTIME_JS, document.baseURI).href,
     new URL('voxelforge-runtime.js', document.baseURI).href,

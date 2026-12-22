@@ -1,6 +1,18 @@
 # VoxelForge enhancement notes
 
 ## Added
+- **Desktop EXE, single-file HTML and tagged releases** (`electron/main.cjs`,
+  `electron-builder.yml`, `scripts/build-single.mjs`, `scripts/generate-icon.mjs`,
+  `.github/workflows/release.yml`): `npm run build:exe` produces a portable Windows x64
+  executable and `npm run build:single` writes one double-clickable
+  `release/VoxelForge-<version>.html` with the app, styles and standalone player runtime
+  inlined. The Electron shell serves the Vite bundle from a private secure `app://voxelforge`
+  scheme, so IndexedDB saves, publishing exports and the local MCP bridge work without a web
+  server; the MCP server's origin allowlist now accepts that exact packaged origin (never an
+  opaque `file://` origin). `Publisher.fetchRuntime()` prefers the inlined runtime when
+  present, so exporting standalone games also works from the single-file build. Pushing a
+  `v*` tag (or manually running the Release workflow) tests, builds and attaches both
+  artifacts to a GitHub Release.
 - **Themed loot and weighted block drops** (`engine/world/Loot.ts`,
   `engine/world/Blocks.ts`, `engine/game/Game.ts`, `tests/loot.test.ts`): chests now roll one
   of five weighted tables — ruins, village, dungeon, cave and nether — chosen from the world

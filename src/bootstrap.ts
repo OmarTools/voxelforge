@@ -27,6 +27,8 @@ declare global {
   interface Window {
     voxelforge?: VoxelForgeRuntime;
     __VOXELFORGE_PROJECT__?: EmbeddedProject | null;
+    /** Standalone player source inlined by the single-file HTML build. */
+    __VOXELFORGE_RUNTIME_SOURCE__?: string;
     __VOXELFORGE_READY__?: boolean;
   }
 }

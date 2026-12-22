@@ -1,0 +1,31 @@
+appId: com.voxelforge.app
+productName: VoxelForge
+copyright: Copyright © 2026 OmarTools
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - build/icon.png
+  - package.json
+
+extraMetadata:
+  main: electron/main.cjs
+
+asar: true
+compression: maximum
+npmRebuild: false
+
+win:
+  icon: build/icon.ico
+  artifactName: VoxelForge-${version}-win-x64-portable.${ext}
+  target:
+    - target: portable
+      arch:
+        - x64
+
+portable:
+  requestExecutionLevel: user

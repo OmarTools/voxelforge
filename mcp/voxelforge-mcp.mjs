@@ -132,15 +132,16 @@ function hostAllowed(req) {
 
 /**
  * Browser pages may only talk to this server from loopback origins (the Vite dev
- * server / preview) or origins listed in VOXELFORGE_MCP_ORIGINS ("*" = any).
- * Requests without an Origin header (curl, MCP clients) are not browser
- * cross-site requests and pass.
+ * server / preview) or from the packaged Electron shell's private app:// origin,
+ * or origins listed in VOXELFORGE_MCP_ORIGINS ("*" = any). Requests without an
+ * Origin header (curl, MCP clients) are not browser cross-site requests and pass.
  */
 function originAllowed(origin) {
   if (!origin) return true;
   if (EXTRA_ORIGINS.includes('*') || EXTRA_ORIGINS.includes(origin)) return true;
   try {
     const u = new URL(origin);
+    if (u.protocol === 'app:') return u.hostname === 'voxelforge';
     return (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK_HOSTS.has(u.hostname.toLowerCase());
   } catch {
     return false;
